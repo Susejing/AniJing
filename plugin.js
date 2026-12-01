@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.0';
+const VERSION = '0.9.1';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -7610,17 +7610,20 @@ async function azEpsDe(slug) {
       if (carpetaCaida && muros.length) aviso += ' La carpeta de FireLoad de esta ficha no respondió; inténtalo en un rato.';
       if (caidos && (muros.length || carpetaCaida)) aviso += ' Sus otros servidores propios están caídos.';
       log('az ficha «' + slug + '» con muros: ' + (muros.join(', ') || (carpetaCaida ? 'carpeta de FireLoad sin listado' : '')) + (caidos ? ' + servidores caídos' : ''));
-      throw kino.error('not_found', 'Az-Animex: solo nubes no soportadas', {
-        userMessage: aviso
-      });
+      /* v0.9.1 — los muros NO son un error de AniJing: la ficha está
+       * viva, solo publica en servicios que el plugin todavía no sabe
+       * abrir. Se devuelve la lista vacía con el aviso en la sinopsis:
+       * Kino pinta la ficha sin diálogo rojo y el Registro guarda el
+       * porqué (muros, servidores caídos, carpeta sin listado). */
+      return { lista: [], serie: serie, tipo: '', muros: aviso };
     }
     /* v0.6.30: si de verdad no hay botones, el log confiesa el
      * hallazgo — que la próxima ficha gris no sea un misterio. */
     const nBot = (String(r.text).match(/col1-boton/g) || []).length;
     log('az ficha «' + slug + '» sin descargas: ' + nBot + ' botones y ninguno con mensajero conocido');
-    throw kino.error('not_found', 'Az-Animex: ficha sin descargas', {
-      userMessage: 'Esta ficha de Az-Animex todavía no tiene descargas publicadas.'
-    });
+    /* v0.9.1 — igual que los muros: una ficha sin descargas tampoco
+     * es un error, es una ficha a la que aún no le publicaron nada. */
+    return { lista: [], serie: serie, tipo: '', muros: 'Esta ficha de Az-Animex todavía no tiene descargas publicadas.' };
   }
   const datos = { t: Date.now(), lista: lista, serie: serie, tipo: tipo };
   AZ_EPS[slug] = datos;
@@ -8011,6 +8014,14 @@ registrarFuente({
 
   async episodios(slug) {
     const datos = await azEpsDe(slug);
+    /* v0.9.1 — ficha con muros (o sin descargas): la ficha queda en
+     * pie con su título, su póster y el aviso en la sinopsis, cero
+     * episodios y CERO diálogo rojo. */
+    if (datos.muros) {
+      const serie = datos.serie || { title: slugATitulo(slug) };
+      serie.overview = (serie.overview ? serie.overview + ' ' : '') + datos.muros;
+      return { series: serie, episodes: [] };
+    }
     const lista = [];
     for (const e of datos.lista) {
       lista.push({ season: 1, number: e.num, ref: 'az:' + slug + ':' + e.num, title: e.titulo || 'Episodio ' + e.num });
@@ -8021,6 +8032,13 @@ registrarFuente({
   async resolver(slug, n, idx) {
     const num = n || 1;
     const datos = await azEpsDe(slug);
+    if (datos.muros) {
+      /* v0.9.1 — solo llega aquí por un ref directo de la despensa:
+       * el aviso honesto, no un «episodio no existe» confuso. */
+      throw kino.error('not_found', 'Az-Animex: sin episodios abribles', {
+        userMessage: datos.muros
+      });
+    }
     let ep = null;
     for (const e of datos.lista) if (e.num === num) ep = e;
     if (!ep) {
