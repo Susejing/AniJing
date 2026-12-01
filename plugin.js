@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.2';
+const VERSION = '0.9.3';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -3741,10 +3741,10 @@ function titulosParecen(q, titulo) {
 
 /* ---------- fuente: OtakusTV (otakustv.net) ---------- */
 
-const BASE_OTV = 'https://www.otakustv.net';
+const BASE_OTV = 'https://otakustv2.com';
 
 function otvPoster(slug, clase) {
-  return 'https://www.otakustv.net/cdn/img/' + (clase === 'portada' ? 'portada' : 'anime') + '/' + slug + '.webp';
+  return BASE_OTV + '/cdn/img/' + (clase === 'portada' ? 'portada' : 'anime') + '/' + slug + '.webp';
 }
 
 function otvTarjetas(html, clase) {
@@ -3800,7 +3800,7 @@ function otvEpisodiosDe(html) {
       poster: otvPoster(slug, 'anime')
     };
     item.badges = ['EP ' + n];
-    if (im) item.backdrop = 'https://www.otakustv.net/cdn/img/episodios/' + im[1] + '-' + im[2] + '.webp';
+    if (im) item.backdrop = BASE_OTV + '/cdn/img/episodios/' + im[1] + '-' + im[2] + '.webp';
     items.push(item);
   }
   return items;
@@ -3905,10 +3905,10 @@ async function otvServersDe(html) {
  * 20 s del screenEvent: 7 s directo + 11 s de espejos. */
 function otvAlternas(url) {
   const s = String(url || '');
-  const cola = s.slice('https://www.otakustv.net'.length);
+  const cola = s.slice(BASE_OTV.length);
   const q = cola.indexOf('?') >= 0 ? '&' : '?';
   return [
-    ['traductor', 'https://www-otakustv-net.translate.goog' + cola + q + '_x_tr_sl=auto&_x_tr_tl=es&_x_tr_hl=es', 11000],
+    ['traductor', 'https://otakustv2-com.translate.goog' + cola + q + '_x_tr_sl=auto&_x_tr_tl=es&_x_tr_hl=es', 11000],
     ['codetabs', 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(s), 8000],
     ['allorigins', 'https://api.allorigins.win/raw?url=' + encodeURIComponent(s), 8000]
   ];
@@ -5020,9 +5020,22 @@ registrarFuente({
     const rtas = await Promise.all(defs.map(async (def) => {
       try {
         const r = await traer(BASE_JARA + def.camino, { headers: { Referer: BASE_JARA + '/' }, timeoutMs: 10000 });
-        if (!r.ok) return null;
+        if (!r.ok) {
+          /* v0.9.3: la fila que muere callada ya firma: el Registro del
+           * teléfono (1 dic) enseñó la portada VACÍA sin una sola línea,
+           * imposible de diagnosticar. */
+          log('jara fila «' + def.titulo + '»: HTTP ' + r.status + ' (0 tarjetas)');
+          return null;
+        }
         const items = jaraTarjetas(r.text).slice(0, 20);
-        return items.length ? { id: def.id, title: def.titulo, ref: def.ref, items: items } : null;
+        if (!items.length) {
+          const anclas = (r.text.match(/\/anime\/[a-z0-9-]+/gi) || []).length;
+          const hj = (r.text.match(/hj\.animejara\.com/gi) || []).length;
+          const da = (r.text.match(/data-anime=/gi) || []).length;
+          log('jara fila «' + def.titulo + '»: HTTP ' + r.status + ' pero 0 tarjetas (anclas=' + anclas + ' hj=' + hj + ' data-anime=' + da + ' letras=' + (r.text || '').length + ')');
+          return null;
+        }
+        return { id: def.id, title: def.titulo, ref: def.ref, items: items };
       } catch (e) {
         log('jara fila «' + def.titulo + '» falló', (e && e.message) || String(e));
         return null;
