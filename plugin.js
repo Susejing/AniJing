@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.5';
+const VERSION = '0.9.6';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -1489,6 +1489,15 @@ const TOPE_PAUSA_MS = 8000;
 
 /* Solo para el banco de pruebas: reabre la puerta entre tests. */
 function topePausaReset() { topePausaHasta = 0; }
+
+/* v0.9.6 — reset del descubrimiento compartido de Jara (los tests del
+ * banco lo usan para aislar estado entre casos; en producción solo
+ * viviría la guardián de ronda vencida de jaraTraerRonda). */
+function jaraRondaReset() {
+  jaraGanadoraFija = false;
+  jaraRondaEnVuelo = null;
+  jaraRondaInicio = 0;
+}
 
 async function traer(url, opciones) {
   if (Date.now() < topePausaHasta) {
@@ -4934,6 +4943,9 @@ const BASE_JARA = 'https://animejara.com';
  * se guarda en el almacén: las siguientes llamadas van derechos a él. */
 const JARA_BASES = ['https://animejara.com', 'https://henaojara.com', 'https://ww1.henaojara.net', 'https://henaojara.buzz'];
 let jaraBaseCache = '';
+let jaraGanadoraFija = false;
+let jaraRondaEnVuelo = null;
+let jaraRondaInicio = 0;
 
 function jaraBaseDe() {
   if (jaraBaseCache) return jaraBaseCache;
@@ -4947,22 +4959,60 @@ function jaraBaseGuardar(b) {
   try { kino.storage.set('jaraBase', b); } catch (eS) {}
 }
 
-async function jaraTraerRonda(camino, opciones, sirve) {
+/* v0.9.6 — descubrimiento COMPARTIDO: en la portada las 6 filas corren
+ * en paralelo y antes cada una recorría las bases por su cuenta (18
+ * muertas de DNS por llamada: el tope de 60 otra vez en la mira). Ahora
+ * una sola ronda corre y las demás esperan su veredicto; la ronda
+ *SONDEA la raíz «/» de cada base y SOLO dicta la ganadora: cada fila
+ * fetchea después su propio camino (no se comparten respuestas). */
+async function jaraDescubrirBase() {
   const ganadora = jaraBaseDe();
   const orden = JARA_BASES.filter(function (b) { return b !== ganadora; });
   orden.unshift(ganadora);
-  let ultimo = null, primerOk = null;
   for (let i = 0; i < orden.length; i++) {
-    const r = await traer(orden[i] + camino, Object.assign({ headers: { Referer: orden[i] + '/' } }, opciones || {}));
-    if (r.ok && r.text && (!sirve || sirve(r))) {
+    const r = await traer(orden[i] + '/', { headers: { Referer: orden[i] + '/' }, timeoutMs: 10000 });
+    if (r.ok && r.text) {
+      jaraGanadoraFija = true;
       if (orden[i] !== ganadora) { jaraBaseGuardar(orden[i]); log('jara: la base viva es ' + orden[i]); }
-      return r;
+      return orden[i];
     }
-    if (r.ok && r.text && !primerOk) primerOk = r;
-    ultimo = r;
     if (i < orden.length - 1) log('jara: base ' + orden[i] + ' no sirvió (' + motivoDeR(r) + '), pruebo la siguiente');
   }
-  return primerOk || ultimo;
+  return ganadora;
+}
+
+async function jaraTraerRonda(camino, opciones, sirve) {
+  const o = opciones || {};
+  const ganadora = jaraBaseDe();
+  if (jaraGanadoraFija) {
+    const r0 = await traer(ganadora + camino, Object.assign({ headers: { Referer: ganadora + '/' } }, o));
+    if (r0.ok && r0.text && (!sirve || sirve(r0))) return r0;
+    if (r0.status === 0) {
+      /* muerta de verdad (DNS/red/timeout): se reabre la ronda. Un 404
+       * o una página sin tarjetas NO reabren: el dominio vive, solo
+       * cambió la página, y re-sondear sería otra lluvia sobre el tope. */
+      log('jara: la base viva ' + ganadora + ' dejó de servir (' + motivoDeR(r0) + '), vuelvo a la ronda');
+      jaraGanadoraFija = false;
+    } else {
+      return r0;
+    }
+  }
+  /* ronda zombi: si una ronda lleva más de 30 s en vuelo (un fetch
+   * colgado sin reloj), no se le espera eterno: se suelta y se arma
+   * otra. Las rondas vivas siempre asientan: cada sonda viaja con
+   * timeoutMs propio. */
+  if (jaraRondaEnVuelo && Date.now() - jaraRondaInicio > 30000) jaraRondaEnVuelo = null;
+  if (!jaraRondaEnVuelo) {
+    jaraRondaInicio = Date.now();
+    jaraRondaEnVuelo = jaraDescubrirBase().finally(function () { jaraRondaEnVuelo = null; });
+  }
+  await jaraRondaEnVuelo;
+  const base2 = jaraBaseDe();
+  const r2 = await traer(base2 + camino, Object.assign({ headers: { Referer: base2 + '/' } }, o));
+  if (!r2.ok || !r2.text || (sirve && !sirve(r2))) {
+    log('jara: ' + camino + ' en la base viva ' + base2 + ' no sirvió (' + motivoDeR(r2) + ')');
+  }
+  return r2;
 }
 
 function jaraTarjetas(html, base) {
@@ -5120,6 +5170,20 @@ registrarFuente({
     }));
     const filas = [];
     for (const fila of rtas) if (fila) filas.push(fila);
+    if (filas.length) {
+      /* v0.9.6 — diagnóstico de pósters: el Inicio de jara lista pero los
+       * cuadros salen en blanco. Si los pósters apuntan a un host fuera
+       * del manifiesto, Kino los bloquea: aquí queda la lista de hosts. */
+      try {
+        const hosts = {};
+        for (const fila of filas) for (const it of (fila.items || [])) {
+          const pm = /^https?:\/\/([^/]+)/i.exec(String(it.poster || it.imagen || ''));
+          if (pm) hosts[pm[1]] = 1;
+        }
+        const lista = Object.keys(hosts).slice(0, 8).join(', ');
+        if (lista) log('jara: imágenes en ' + lista);
+      } catch (eIm) {}
+    }
     return filas;
   },
 
@@ -5217,6 +5281,19 @@ registrarFuente({
       if (cm) pares.push({ season: 1, count: Math.min(parseInt(cm[1], 10), 200) });
     }
     if (!pares.length) {
+      /* v0.9.6 — diagnóstico de la ficha del dominio nuevo: el Registro
+       * guarda tamaño, temporadas y una muestra de anclas para sentenciar
+       * la estructura real de henaojara.buzz. */
+      const dts = (texto.match(/data-season/g) || []).length;
+      const anclas = [];
+      const anRe = /href\s*=\s*["']([^"']{6,160})["']/gi;
+      let am;
+      while ((am = anRe.exec(texto)) && anclas.length < 60) {
+        const h = am[1];
+        if (/episode|capitulo|ver\/|watch|temporada|season/i.test(h)) anclas.push(h);
+      }
+      const muestra = anclas.slice(0, 12).join(' | ').slice(0, 900);
+      log('jara ficha «' + slug + '»: sin capítulos legibles (letras=' + texto.length + ' data-season=' + dts + '); anclas: ' + (muestra || '(ninguna)'));
       throw kino.error('not_found', 'AnimeJara: 0 capítulos', {
         userMessage: 'No se pudieron leer los capítulos de esta serie en AnimeJara.'
       });
