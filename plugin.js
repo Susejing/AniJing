@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.4';
+const VERSION = '0.9.5';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -1486,6 +1486,9 @@ function b64Latin1(s) {
  * unos segundos y traer responde al instante SIN llamar a kino.fetch. */
 let topePausaHasta = 0;
 const TOPE_PAUSA_MS = 8000;
+
+/* Solo para el banco de pruebas: reabre la puerta entre tests. */
+function topePausaReset() { topePausaHasta = 0; }
 
 async function traer(url, opciones) {
   if (Date.now() < topePausaHasta) {
@@ -4008,7 +4011,7 @@ registrarFuente({
   async portada() {
     const tareas = [
       (async () => {
-        const r = await traerOtv(BASE_OTV + '/animes-en-emision', { headers: { Referer: BASE_OTV + '/' }, timeoutMs: 10000 });
+        const r = await traerOtv(BASE_OTV + '/en-emision', { headers: { Referer: BASE_OTV + '/' }, timeoutMs: 10000 });
         const items = otvTarjetas(r.text, 'portada').slice(0, 20);
         /* v0.6.89: los flecos silenciosos se nombran — si el sitio
          * cambió su HTML o la red revienta, el Registro lo guarda. */
@@ -4037,7 +4040,7 @@ registrarFuente({
   async hoja(ref, cursor) {
     const num = Math.max(1, parseInt(String(cursor || '1'), 10) || 1);
     if (ref === 'otv-emision') {
-      const r = await traerOtv(BASE_OTV + '/animes-en-emision', { headers: { Referer: BASE_OTV + '/' }, timeoutMs: 10000 });
+      const r = await traerOtv(BASE_OTV + '/en-emision', { headers: { Referer: BASE_OTV + '/' }, timeoutMs: 10000 });
       const items = otvTarjetas(r.text, 'portada').slice(0, 40);
       return { items: items, next: null };
     }
@@ -4923,7 +4926,49 @@ registrarFuente({
  * lista sus hosters en onclick playVideo('URL'). */
 const BASE_JARA = 'https://animejara.com';
 
-function jaraTarjetas(html) {
+/* v0.9.5 — LA RONDA DE BASES DE JARA: animejara.com murió (el Registro
+ * del teléfono: «Unable to resolve host "animejara.com"» en todo, 1 dic,
+ * y el sitio despareció del índice fresco de la web). La familia
+ * HenaoJara vive en varios dominios; se recorren EN ORDEN (el de siempre
+ * primero, por si su DNS revive) y el primero que sirva tarjetas gana y
+ * se guarda en el almacén: las siguientes llamadas van derechos a él. */
+const JARA_BASES = ['https://animejara.com', 'https://henaojara.com', 'https://ww1.henaojara.net', 'https://henaojara.buzz'];
+let jaraBaseCache = '';
+
+function jaraBaseDe() {
+  if (jaraBaseCache) return jaraBaseCache;
+  try { jaraBaseCache = String(kino.storage.get('jaraBase') || '') || JARA_BASES[0]; } catch (eJ) { jaraBaseCache = JARA_BASES[0]; }
+  if (JARA_BASES.indexOf(jaraBaseCache) < 0) jaraBaseCache = JARA_BASES[0];
+  return jaraBaseCache;
+}
+
+function jaraBaseGuardar(b) {
+  jaraBaseCache = b;
+  try { kino.storage.set('jaraBase', b); } catch (eS) {}
+}
+
+async function jaraTraerRonda(camino, opciones, sirve) {
+  const ganadora = jaraBaseDe();
+  const orden = JARA_BASES.filter(function (b) { return b !== ganadora; });
+  orden.unshift(ganadora);
+  let ultimo = null, primerOk = null;
+  for (let i = 0; i < orden.length; i++) {
+    const r = await traer(orden[i] + camino, Object.assign({ headers: { Referer: orden[i] + '/' } }, opciones || {}));
+    if (r.ok && r.text && (!sirve || sirve(r))) {
+      if (orden[i] !== ganadora) { jaraBaseGuardar(orden[i]); log('jara: la base viva es ' + orden[i]); }
+      return r;
+    }
+    if (r.ok && r.text && !primerOk) primerOk = r;
+    ultimo = r;
+    if (i < orden.length - 1) log('jara: base ' + orden[i] + ' no sirvió (' + motivoDeR(r) + '), pruebo la siguiente');
+  }
+  return primerOk || ultimo;
+}
+
+function jaraTarjetas(html, base) {
+  /* v0.9.5: la base para absolutizar pósters relativos es la del sitio
+   * que SIRVIÓ la página (la ganadora de la ronda), no la de siempre. */
+  const baseViva = base || BASE_JARA;
   /* v0.6.59: ventana 1600→3200 — el log del teléfono (v0.6.58: 17
    * tarjetas de 48 anclas, y la página 2 trae OTRAS 17) demostró que
    * las tarjetas del grid SÍ están en el HTML pero se salían de la
@@ -4942,6 +4987,11 @@ function jaraTarjetas(html) {
      * llegan primero: se saltan. */
     let poster = '';
     let titulo = '';
+    /* v0.9.5: con la ronda de bases, la base viva puede NO vestir sus
+     * imágenes con hj.animejara.com: se guarda de candidata la primera
+     * img que no sea banderita de idioma, por si la hj no aparece. */
+    let posterCandidato = '';
+    let tituloCandidato = '';
     const imgRe = /<img\b([^>]*)>/gi;
     let im;
     while ((im = imgRe.exec(ventana))) {
@@ -4959,6 +5009,15 @@ function jaraTarjetas(html) {
         if (alt) titulo = decHtml(alt[1]);
         break;
       }
+      if (!posterCandidato && !/japones|bandera|flag|\.svg/i.test(src[1])) {
+        posterCandidato = src[1];
+        const alt2 = /alt\s*=\s*["']([^"']{2,})["']/i.exec(attrs);
+        if (alt2) tituloCandidato = decHtml(alt2[1]);
+      }
+    }
+    if (!poster && posterCandidato) {
+      poster = posterCandidato;
+      if (tituloCandidato && !titulo) titulo = tituloCandidato;
     }
     if (!poster) {
       const bg = /background(?:-image)?\s*:\s*url\((['"]?)([^"')]+)\1\)/i.exec(ventana);
@@ -4991,7 +5050,7 @@ function jaraTarjetas(html) {
       id: 'jara-' + slug,
       ref: 'jara:' + slug,
       title: titulo.slice(0, 200),
-      poster: absolutizar(poster, BASE_JARA),
+      poster: absolutizar(poster, baseViva),
       kind: 'series'
     });
   }
@@ -5006,9 +5065,9 @@ registrarFuente({
     const texto = String(q || '').trim().slice(0, 100);
     if (texto.length < 2) return [];
     try {
-      const r = await traer(BASE_JARA + '/?s=' + encodeURIComponent(texto), { headers: { Referer: BASE_JARA + '/' }, timeoutMs: 10000 });
+      const r = await jaraTraerRonda('/?s=' + encodeURIComponent(texto), { timeoutMs: 10000 });
       if (!r.ok) return [];
-      const items = jaraTarjetas(r.text).slice(0, 25);
+      const items = jaraTarjetas(r.text, origenDe(r.url)).slice(0, 25);
       for (const it of items) it.badges = ['AnimeJara'];
       return items;
     } catch (e) {
@@ -5036,7 +5095,7 @@ registrarFuente({
     }
     const rtas = await Promise.all(defs.map(async (def) => {
       try {
-        const r = await traer(BASE_JARA + def.camino, { headers: { Referer: BASE_JARA + '/' }, timeoutMs: 10000 });
+        const r = await jaraTraerRonda(def.camino, { timeoutMs: 10000 }, function (rr) { return jaraTarjetas(rr.text).length > 0; });
         if (!r.ok) {
           /* v0.9.3: la fila que muere callada ya firma: el Registro del
            * teléfono (1 dic) enseñó la portada VACÍA sin una sola línea,
@@ -5045,7 +5104,7 @@ registrarFuente({
           log('jara fila «' + def.titulo + '»: ' + motivoDeR(r) + ' (0 tarjetas)');
           return null;
         }
-        const items = jaraTarjetas(r.text).slice(0, 20);
+        const items = jaraTarjetas(r.text, origenDe(r.url)).slice(0, 20);
         if (!items.length) {
           const anclas = (r.text.match(/\/anime\/[a-z0-9-]+/gi) || []).length;
           const hj = (r.text.match(/hj\.animejara\.com/gi) || []).length;
@@ -5087,11 +5146,12 @@ registrarFuente({
     const pag = parseInt(cursor, 10);
     const num = Number.isFinite(pag) && pag > 1 ? pag : 1;
     const esGenero = ref.indexOf('jara-genero-') === 0;
-    let url;
-    if (num > 1 && ref === 'jara-catalogo') url = BASE_JARA + camino + '?page=' + num;
-    else if (num > 1 && esGenero) url = BASE_JARA + camino + '/page/' + num + '/';
-    else url = BASE_JARA + camino;
-    const r = await traer(url, { headers: { Referer: BASE_JARA + '/' }, timeoutMs: 12000 });
+    let caminoCompleto;
+    if (num > 1 && ref === 'jara-catalogo') caminoCompleto = camino + '?page=' + num;
+    else if (num > 1 && esGenero) caminoCompleto = camino + '/page/' + num + '/';
+    else caminoCompleto = camino;
+    /* v0.9.5: la hoja también recorre las bases (la ganadora manda). */
+    const r = await jaraTraerRonda(caminoCompleto, { timeoutMs: 12000 });
     if (!r.ok) {
       /* fin de riel callado: el género llegó a su última página y el
        * sitio contestó 404 — la hoja se cierra sin escándalo. */
@@ -5100,7 +5160,7 @@ registrarFuente({
         userMessage: 'AnimeJara no respondió. Revisa tu conexión o inténtalo en un rato.'
       });
     }
-    const items = jaraTarjetas(r.text).slice(0, 60);
+    const items = jaraTarjetas(r.text, origenDe(r.url)).slice(0, 60);
     /* v0.6.58: el teléfono juzga con el log — cuántas tarjetas parseó
      * cada página del catálogo y cuántas anclas trajo el HTML. */
     if (ref === 'jara-catalogo') {
@@ -5115,7 +5175,7 @@ registrarFuente({
   },
 
   async detalle(slug) {
-    const r = await traer(BASE_JARA + '/anime/' + slug, { headers: { Referer: BASE_JARA + '/' }, timeoutMs: 10000 });
+    const r = await jaraTraerRonda('/anime/' + slug, { timeoutMs: 10000 });
     if (!r.ok || !r.text) return null;
     const serie = { title: slugATitulo(slug) };
     const h = /<h1[^>]*>([\s\S]{1,300}?)<\/h1>/i.exec(r.text);
@@ -5132,7 +5192,7 @@ registrarFuente({
   },
 
   async episodios(slug) {
-    const r = await traer(BASE_JARA + '/anime/' + slug, { headers: { Referer: BASE_JARA + '/' }, timeoutMs: 12000 });
+    const r = await jaraTraerRonda('/anime/' + slug, { timeoutMs: 12000 });
     if (!r.ok || !r.text) {
       throw kino.error('unavailable', 'AnimeJara no entregó la serie', {
         userMessage: 'AnimeJara no respondió. Revisa tu conexión o inténtalo en un rato.'
@@ -10333,7 +10393,7 @@ async function action(key) {
     const partes = [];
     const destinos = [
       ['raíz', BASE_OTV + '/', 'portada'],
-      ['emisión', BASE_OTV + '/animes-en-emision', 'portada'],
+      ['emisión', BASE_OTV + '/en-emision', 'portada'],
       ['directorio', BASE_OTV + '/animes?pag=1', 'anime']
     ];
     /* v0.6.90: EN PARALELO — en fila se pasaba del tope de 30 s de los
