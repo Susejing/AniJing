@@ -1317,6 +1317,24 @@
  * es «aquí voy») y la ficha vistada anota su título real para
  * vestir la tarjeta. apiVersion 20 intacta. */
 
+/* v0.9.0 «LA CAMPANA PARA TODOS»: la campana de ticitos del reloj de
+ * la jornada (0.6.98) era privilegio de la pantalla «Todas». El home
+ * nativo de Kino y la búsqueda global seguíAN esperando a TODAS las
+ * fuentes sin tope, y el Registro del teléfono (30 nov) sentenció el
+ * cuadro completo: otakustv.net con el DNS muerto en el aparato
+ * («Unable to resolve host», status 0) cuelga MÁS de los 20 s de Kino
+ * aunque traiga timeoutMs — el fetch NO cubre la muerte a nivel DNS —
+ * y el Inicio entero «no cargó» (home timeout 20000 ms, tres veces en
+ * el mismo día). Los veteranos no lo veían porque la despensa de casa
+ * les servía al instante: los que instalan de nuevo, sin despensa,
+ * quedaban fuera. Igual que en MangaTrack. Cura: campanaReloj(ms)
+ * compartida; home y search la corren (12 s): las tardonas se omiten
+ * con su traza honesta y lo que llegó viaja igual (la casa guarda con
+ * vida corta cuando hubo tardonas, para que la próxima apertura las
+ * traiga). MundoDonghua: el sitio vive y sirve su lista normal
+ * (verificado en vivo); sus filas vacías del teléfono (403/200 con
+ * 2072 letras y 0 tarjetas) son el anti-bot puntual, no el marcado. */
+
 /* v0.8.0 «NUEVO A LA VISTA»: lo fresco se anuncia y los géneros se
  * ven de una. (1) INSIGNIAS «NUEVO»: la cabeza de las filas que por
  * definición traen lo más reciente (Últimos episodios, Últimos
@@ -1334,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -8631,12 +8649,24 @@ async function search(query) {
   const q = query && typeof query.q === 'string' ? query.q.trim() : '';
   if (!q && !(query && (query.originalTitle || (query.altTitles || []).length))) return [];
   const fuentes = Object.values(FUENTES);
+  /* v0.9.0 «LA CAMPANA PARA TODOS»: Kino le da 15 s a la búsqueda y
+   * otakustv.net con el DNS muerto cuelga MÁS (su buscar recorre 4
+   * páginas del directorio): a los 12 s la campana corta y la búsqueda
+   * viaja con lo que llegó; las tardonas cuentan como fallo honesto
+   * (si TODAS quedaron debiendo, el mensaje es el de siempre, no el
+   * timeout rojo de Kino). */
+  const campana = campanaReloj(12000);
   const respuestas = await Promise.all(fuentes.map(async (f) => {
     try {
       /* v0.6.76: no todas las fuentes traen buscador propio (sdh no) —
        * llamarlo a ciegas era un «not a function» en cada búsqueda. */
       if (typeof f.buscar !== 'function') return { items: [], fallo: false };
-      return { items: await f.buscar(q || (query && query.originalTitle), query), fallo: false };
+      let taras = false;
+      const items = campana
+        ? await Promise.race([f.buscar(q || (query && query.originalTitle), query), campana.then(() => { taras = true; return null; })])
+        : await f.buscar(q || (query && query.originalTitle), query);
+      if (taras) { log('búsqueda con reloj: ' + f.id + ' no llegó (lenta)'); return { items: [], fallo: true, error: null }; }
+      return { items: items, fallo: false };
     } catch (e) {
       log('buscar falló en ' + f.id, (e && e.message) || String(e));
       return { items: [], fallo: true, error: e };
@@ -8696,11 +8726,14 @@ function casaDe() {
   } catch (eC) {}
   return null;
 }
-function casaGuarda(filas) {
+function casaGuarda(filas, vida) {
   try {
     const p = JSON.stringify(filas);
     if (p && p.length <= 48000) {
-      kino.storage.set('ajCasa:' + VERSION, { t: Date.now(), filas: filas, llave: VERSION });
+      /* v0.9.0: la casa con tardonas se guarda con vida corta (3 min,
+       * como la bodega del incompleto) para que la próxima apertura
+       * las traiga en vez de servir el retrato mordido 5 minutos. */
+      kino.storage.set('ajCasa:' + VERSION, { t: Date.now(), filas: filas, vida: vida || 600000, llave: VERSION });
       const hv = viviendasDe('ajViviendasCasa');
       if (hv.casa !== VERSION) { hv.casa = VERSION; try { kino.storage.set('ajViviendasCasa', hv); } catch (eV4) {} }
     }
@@ -8712,9 +8745,22 @@ async function home() {
   if (enCasa) { log('home: servida de la despensa de casa (' + enCasa.length + ' filas)'); return enCasa; }
   const fuentes = Object.values(FUENTES);
   const errores = [];
+  /* v0.9.0 «LA CAMPANA PARA TODOS»: a los 12 s suena la campana y cada
+   * fuente responde lo que tenga; las tardonas (otakustv.net con el
+   * DNS muerto en el teléfono cuelga MÁS del timeoutMs) se omiten con
+   * su traza y el home viaja con lo que llegó — Kino le da 20 s al
+   * home y una instalación nueva, sin despensa, quedaba «El Inicio de
+   * AniJing no cargó» SIEMPRE. */
+  const campana = campanaReloj(12000);
+  let tardonas = 0;
   const rtas = await Promise.all(fuentes.map(async (f) => {
     try {
-      return await f.portada(true);
+      let taras = false;
+      const rta = campana
+        ? await Promise.race([f.portada(true), campana.then(() => { taras = true; return null; })])
+        : await f.portada(true);
+      if (taras) { tardonas++; log('home con reloj: ' + f.id + ' no llegó (lenta)'); return null; }
+      return rta;
     } catch (e) {
       log('portada falló en ' + f.id, (e && e.message) || String(e));
       errores.push(e);
@@ -8733,7 +8779,14 @@ async function home() {
       userMessage: 'Ninguna fuente respondió. Revisa tu conexión o inténtalo en un rato.'
     });
   }
-  if (filas.length) casaGuarda(filas);
+  /* v0.9.0: si lo que pasó fue que TODAS quedaron debiendo la campana,
+   * el home honesto también lo dice (antes: un home vacío sin motivo). */
+  if (!filas.length && !errores.length && tardonas) {
+    throw kino.error('unavailable', 'ninguna fuente llegó a la campana', {
+      userMessage: 'Las fuentes tardaron demasiado. Revisa tu conexión y vuelve a intentarlo.'
+    });
+  }
+  if (filas.length) casaGuarda(filas, tardonas ? 180000 : undefined);
   return filas;
 }
 
@@ -9176,6 +9229,18 @@ function bodegaGuardada(fkey, datos, vida) {
     if (hv[fkey] !== VERSION) { hv[fkey] = VERSION; try { kino.storage.set('ajViviendas', hv); } catch (eV3) {} }
   } catch (eS3) {}
 }
+/* v0.9.0 «LA CAMPANA PARA TODOS»: la campana de ticitos del reloj,
+ * extraída para que home() y search() la corran también (la pantalla
+ * «Todas» la usaba sola desde la 0.6.98). Sin sleep (un Kino que no
+ * la traiga) no hay campana: el viejo camino, esperar a todas. */
+function campanaReloj(ms) {
+  if (!(kino && typeof kino.sleep === 'function')) return null;
+  return (async () => {
+    const tic = 2000;
+    for (let t = 0; t < ms; t += tic) { await kino.sleep(tic); }
+  })();
+}
+
 async function cargarPantalla(fuente, saltarCache) {
   /* v0.6.31 «El galerista»: la portada se guarda 10 minutos en
    * kino.storage — el Inicio repetido no gasta peticiones ni
@@ -9215,15 +9280,11 @@ async function cargarPantalla(fuente, saltarCache) {
     const fuentes = Object.values(FUENTES);
     /* v0.6.98 «EL RELOJ DE LA JORNADA»: a los 10 s suena la campana y
      * cada fuente responde lo que tenga; las que no llegaron quedan en
-     * ausentes (el estado las marca y el botón las re-arma). La
-     * campana es de ticitos: kino.sleep cobra a lo más 5000 ms por
-     * llamada. SIN sleep (un Kino que no la traiga): el viejo camino,
+     * ausentes (el estado las marca y el botón las re-arma).
+     * v0.9.0: la campana vive en campanaReloj (compartida con home y
+     * search). SIN sleep (un Kino que no la traiga): el viejo camino,
      * esperar a todas, INTACTO (la campana nunca suena). */
-    const hayReloj = !!(kino && typeof kino.sleep === 'function');
-    const campana = hayReloj ? (async () => {
-      const tic = 2000;
-      for (let t = 0; t < 10000; t += tic) { await kino.sleep(tic); }
-    })() : null;
+    const campana = campanaReloj(10000);
     const oficios = await Promise.all(fuentes.map(async (f) => {
       try {
         let taras = false;
