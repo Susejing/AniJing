@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.3';
+const VERSION = '0.9.4';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -1478,7 +1478,19 @@ function b64Latin1(s) {
  * con XOR + base64; la fuente salió en la 0.6.60 y el descifrador con
  * ella. La nota queda como historia del oficio. */
 
+/* v0.9.4 — LA PUERTA DEL TOPE: Kino rechaza TODA petición con «too many
+ * requests in one call (at most 60)» cuando la llamada ya gastó su
+ * presupuesto (el Registro del teléfono: una lluvia de reintentos de la
+ * portada de otv agotó el contador y todo lo demás rebota al instante).
+ * Insistir solo alimenta el fuego: al primer rechazo la puerta se cierra
+ * unos segundos y traer responde al instante SIN llamar a kino.fetch. */
+let topePausaHasta = 0;
+const TOPE_PAUSA_MS = 8000;
+
 async function traer(url, opciones) {
+  if (Date.now() < topePausaHasta) {
+    return { ok: false, status: 0, url: url, text: '', error: new Error('AniJing en pausa: Kino rechazó por tope de 60 peticiones de la llamada, espera unos segundos') };
+  }
   const o = opciones || {};
   const cabeceras = Object.assign({
     'User-Agent': UA,
@@ -1514,6 +1526,11 @@ async function traer(url, opciones) {
     const t = r && typeof r.text === 'function' ? await r.text() : String((r && r.text) || '');
     return { ok: bien, status: r ? r.status : 0, url: url, text: t };
   } catch (e) {
+    const msgE = String((e && e.message) || e);
+    if (/too many requests|at most 60/i.test(msgE) && Date.now() >= topePausaHasta) {
+      topePausaHasta = Date.now() + TOPE_PAUSA_MS;
+      log('Kino: tope de 60 peticiones de la llamada alcanzado, pauso mis intentos unos segundos');
+    }
     return { ok: false, status: 0, url: url, text: '', error: e };
   }
 }
@@ -5023,8 +5040,9 @@ registrarFuente({
         if (!r.ok) {
           /* v0.9.3: la fila que muere callada ya firma: el Registro del
            * teléfono (1 dic) enseñó la portada VACÍA sin una sola línea,
-           * imposible de diagnosticar. */
-          log('jara fila «' + def.titulo + '»: HTTP ' + r.status + ' (0 tarjetas)');
+           * imposible de diagnosticar. v0.9.4: con motivoDeR el «HTTP 0»
+           * dice SU causa (rechazo de Kino, DNS, timeout…). */
+          log('jara fila «' + def.titulo + '»: ' + motivoDeR(r) + ' (0 tarjetas)');
           return null;
         }
         const items = jaraTarjetas(r.text).slice(0, 20);
