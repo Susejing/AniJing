@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.1';
+const VERSION = '0.9.2';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -8674,22 +8674,36 @@ async function search(query) {
    * (si TODAS quedaron debiendo, el mensaje es el de siempre, no el
    * timeout rojo de Kino). */
   const campana = campanaReloj(12000);
-  const respuestas = await Promise.all(fuentes.map(async (f) => {
+  /* v0.9.2 — campana TOTAL también en la búsqueda (13 s, Kino da 15):
+   * aunque una pieza se cuelgue, search responde con lo que llegó. */
+  const campanaTotal = campanaReloj(13000);
+  const respuestas = fuentes.map(() => null);
+  const todo = Promise.all(fuentes.map(async (f, i) => {
     try {
       /* v0.6.76: no todas las fuentes traen buscador propio (sdh no) —
        * llamarlo a ciegas era un «not a function» en cada búsqueda. */
-      if (typeof f.buscar !== 'function') return { items: [], fallo: false };
+      if (typeof f.buscar !== 'function') { respuestas[i] = { items: [], fallo: false }; return; }
       let taras = false;
       const items = campana
         ? await Promise.race([f.buscar(q || (query && query.originalTitle), query), campana.then(() => { taras = true; return null; })])
         : await f.buscar(q || (query && query.originalTitle), query);
-      if (taras) { log('búsqueda con reloj: ' + f.id + ' no llegó (lenta)'); return { items: [], fallo: true, error: null }; }
-      return { items: items, fallo: false };
+      if (taras) { log('búsqueda con reloj: ' + f.id + ' no llegó (lenta)'); respuestas[i] = { items: [], fallo: true, error: null }; return; }
+      respuestas[i] = { items: items, fallo: false };
     } catch (e) {
       log('buscar falló en ' + f.id, (e && e.message) || String(e));
-      return { items: [], fallo: true, error: e };
+      respuestas[i] = { items: [], fallo: true, error: e };
     }
   }));
+  if (campanaTotal) {
+    const tardeS = await Promise.race([todo, campanaTotal.then(() => { log('búsqueda: campana total a los 13 s (algo siguió colgado)'); return 'tarde'; })]);
+    if (tardeS === 'tarde') {
+      for (let i = 0; i < respuestas.length; i++) {
+        if (!respuestas[i]) respuestas[i] = { items: [], fallo: true, error: null };
+      }
+    }
+  } else {
+    await todo;
+  }
   const salida = [];
   const vistos = new Set();
   let fallos = 0;
@@ -8770,21 +8784,33 @@ async function home() {
    * home y una instalación nueva, sin despensa, quedaba «El Inicio de
    * AniJing no cargó» SIEMPRE. */
   const campana = campanaReloj(12000);
+  /* v0.9.2 — la campana TOTAL: el home entero corre bajo una segunda
+   * campana (15 s). Si cualquier pieza se colara pese a la campana por
+   * fuente (el «home didn't answer in 20000 ms» de la 0.9.1, apenas
+   * actualizado), el home responde a los 15 s con lo que haya llegado
+   * y Kino jamás ve su watchdog de 20 s: el timeout rojo se acabó. */
+  const campanaTotal = campanaReloj(15000);
   let tardonas = 0;
-  const rtas = await Promise.all(fuentes.map(async (f) => {
+  const rtas = fuentes.map(() => null);
+  const todo = Promise.all(fuentes.map(async (f, i) => {
     try {
       let taras = false;
       const rta = campana
         ? await Promise.race([f.portada(true), campana.then(() => { taras = true; return null; })])
         : await f.portada(true);
-      if (taras) { tardonas++; log('home con reloj: ' + f.id + ' no llegó (lenta)'); return null; }
-      return rta;
+      if (taras) { tardonas++; log('home con reloj: ' + f.id + ' no llegó (lenta)'); return; }
+      rtas[i] = rta;
     } catch (e) {
       log('portada falló en ' + f.id, (e && e.message) || String(e));
       errores.push(e);
-      return null;
     }
   }));
+  if (campanaTotal) {
+    const tarde = await Promise.race([todo, campanaTotal.then(() => { log('home: campana total a los 15 s (algo siguió colgado)'); return 'tarde'; })]);
+    if (tarde === 'tarde') tardonas += rtas.filter((r) => r === null).length;
+  } else {
+    await todo;
+  }
   const filas = [];
   for (let i = 0; i < fuentes.length; i++) {
     /* v0.8.0: los contadores también en el home nativo de Kino. */
