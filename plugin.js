@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.10';
+const VERSION = '0.9.11';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -4987,8 +4987,12 @@ async function jaraTraerCatalogo(camino, opciones, num) {
  * espejo weserv ni siquiera lo deja Kino). Los covers de AniList sí se
  * dejan traer por cualquiera y Kino los pinta en las filas él solo
  * (el camino probado). Una consulta GraphQL POR FILA (hasta 16 alias
- * en un solo POST), caché eterna en storage («ajJaraKitsu:<slug>», el
- * cover de una serie no cambia; «-» guarda la miss para no rebuscar),
+ * en un solo POST), caché eterna en storage («ajJaraKitsu2:<slug>», el
+ * cover de una serie no cambia; «-» guarda la miss SOLO si AniList
+ * contestó 200 con data, un fracaso de transporte NO se cachea para que
+ * el próximo armado reintente; la clave lleva «2» para escapar de los
+ * «-» envenenados de la 0.9.10, cuya respuesta fallida se guardó como
+ * miss de verdad),
  * techo de 3 consultas por armado y retiro callado si el tope de Kino
  * asoma. Título desde el slug: se le quita el idioma y la temporada. */
 function jaraTituloDeSlug(slug) {
@@ -5003,12 +5007,13 @@ async function jaraPintarAniList(filas) {
   if (Date.now() < topePausaHasta) return;
   let consultas = 0;
   let cubiertas = 0;
+  let fallos = 0;
   for (const fila of filas) {
     const pendientes = [];
     for (const it of (fila.items || [])) {
       const slug = String((it && it.ref) || '').slice(5);
       if (!slug) continue;
-      const guardado = kino.storage.get('ajJaraKitsu:' + slug);
+      const guardado = kino.storage.get('ajJaraKitsu2:' + slug);
       if (guardado && guardado !== '-') {
         it.poster = String(guardado);
         cubiertas++;
@@ -5025,21 +5030,38 @@ async function jaraPintarAniList(filas) {
     }).join(' ');
     let datos = null;
     try {
-      const r = await traer('https://graphql.anilist.co', { json: { query: 'query { ' + alias + ' }' }, timeoutMs: 10000 });
+      /* v0.9.11: cuerpoSiempre — si AniList contesta 400/403/429 con su
+       * JSON de errores, traer descartaba el cuerpo y el pintor quedaba
+       * mudo («3 consultas, 0 cubiertas» sin una palabra). Ahora la
+       * primera consulta fallida dice su status y lo que AniList
+       * contestó. La miss «-» SOLO se guarda con 200 y data (miss de
+       * verdad); un fracaso de transporte no cachea y reintenta. */
+      const r = await traer('https://graphql.anilist.co', { json: { query: 'query { ' + alias + ' }' }, timeoutMs: 10000, cuerpoSiempre: true });
       consultas++;
-      try { datos = JSON.parse(r.text || '{}').data; } catch (eJ) { datos = null; }
+      let parsed = null;
+      try { parsed = JSON.parse(r.text || '{}'); } catch (eJ) { parsed = null; }
+      if (r.ok && parsed && parsed.data) datos = parsed.data;
+      else {
+        fallos++;
+        if (fallos === 1) {
+          const cabeza = String(r.text || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+          const rebote = r.error ? ' (' + String((r.error && r.error.message) || r.error).slice(0, 110) + ')' : '';
+          log('jara pintor: AniList no dio cubiertas (status ' + r.status + rebote + (cabeza ? ', dice: ' + cabeza : ', sin cuerpo') + ')');
+        }
+      }
     } catch (eA) {
-      log('jara pintor: la consulta a AniList falló (' + ((eA && eA.message) || String(eA)) + ')');
+      fallos++;
+      if (fallos === 1) log('jara pintor: la consulta a AniList falló (' + ((eA && eA.message) || String(eA)) + ')');
       break;
     }
     for (let i = 0; i < lote.length; i++) {
       const nodo = datos ? datos['a' + i] : null;
       const url = nodo && nodo.coverImage ? (nodo.coverImage.extraLarge || nodo.coverImage.large) : '';
-      try { kino.storage.set('ajJaraKitsu:' + lote[i].slug, url || '-'); } catch (eS) {}
+      if (datos) { try { kino.storage.set('ajJaraKitsu2:' + lote[i].slug, url || '-'); } catch (eS) {} }
       if (url) { lote[i].it.poster = url; cubiertas++; }
     }
   }
-  if (consultas) log('jara pintor: ' + consultas + ' consultas a AniList, ' + cubiertas + ' cubiertas puestas');
+  if (consultas) log('jara pintor: ' + consultas + ' consultas a AniList, ' + cubiertas + ' cubiertas puestas' + (fallos ? ', ' + fallos + ' fallidas' : ''));
 }
 
 /* v0.9.6 — descubrimiento COMPARTIDO: en la portada las 6 filas corren
@@ -10822,3 +10844,4 @@ async function action(key) {
 export { search, home, browse, episodes, details, resolve, screen, screenEvent, image, action };
 
 
+;module.exports = { VERSION, FUENTES, home, search, cargarPantalla, browse, episodes, details, resolve, screen, screenEvent, image, action, traer, NUCLEO_TODAS, casaGuarda, casaDe, topePausaReset, jaraRondaReset };
