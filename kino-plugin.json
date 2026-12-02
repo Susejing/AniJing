@@ -1,7 +1,7 @@
 {
   "id": "anijing",
   "name": "AniJing",
-  "version": "0.9.8",
+  "version": "0.9.9",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "Anime en español: AnimeAV1, MonosChinos, LataAnime, OtakusTV, AnimeYT, EstrenosAnime, AnimeJara, Anime-JL, MundoDonghua, SeriesDonghua, DonghuaLife, IvAnime, Az-Animex y BeatZ-Anime, con pantalla propia, búsqueda, fichas, episodios y extractores. El anime con la firma de Susejing.",
@@ -11,6 +11,8 @@
   "hosts": [
     "*.1024terabox.com",
     "*.anime-jl.net",
+    "graphql.anilist.co",
+    "s4.anilist.co",
     "*.dmcdn.net",
     "*.fireload.com",
     "*.image.tmdb.org",

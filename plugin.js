@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.8';
+const VERSION = '0.9.9';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -4977,6 +4977,67 @@ async function jaraTraerCatalogo(camino, opciones, num) {
   return r;
 }
 
+/* v0.9.9 «EL PINTOR DE ANILIST»: los pósters de henaojara exigen su
+ * Referer y el cargador de imágenes de Kino no lo manda (la sonda del
+ * vitral lo midió en el Registro 23:10: «desnuda» 403 text/html, y el
+ * espejo weserv ni siquiera lo deja Kino). Los covers de AniList sí se
+ * dejan traer por cualquiera y Kino los pinta en las filas él solo
+ * (el camino probado). Una consulta GraphQL POR FILA (hasta 16 alias
+ * en un solo POST), caché eterna en storage («ajJaraKitsu:<slug>», el
+ * cover de una serie no cambia; «-» guarda la miss para no rebuscar),
+ * techo de 3 consultas por armado y retiro callado si el tope de Kino
+ * asoma. Título desde el slug: se le quita el idioma y la temporada. */
+function jaraTituloDeSlug(slug) {
+  let s = String(slug || '');
+  s = s.replace(/-(?:sub-)?(?:castellano|espanol|latino)$/i, '');
+  s = s.replace(/-(?:temporada|season)-\d+$/i, '');
+  s = s.replace(/-s\d+$/i, '');
+  return s.replace(/-/g, ' ').trim();
+}
+
+async function jaraPintarAniList(filas) {
+  if (Date.now() < topePausaHasta) return;
+  let consultas = 0;
+  let cubiertas = 0;
+  for (const fila of filas) {
+    const pendientes = [];
+    for (const it of (fila.items || [])) {
+      const slug = String((it && it.ref) || '').slice(5);
+      if (!slug) continue;
+      const guardado = kino.storage.get('ajJaraKitsu:' + slug);
+      if (guardado && guardado !== '-') {
+        it.poster = String(guardado);
+        cubiertas++;
+      } else if (!guardado) {
+        pendientes.push({ it: it, slug: slug });
+      }
+    }
+    if (!pendientes.length) continue;
+    if (consultas >= 3) continue;
+    const lote = pendientes.slice(0, 16);
+    const alias = lote.map(function (p, i) {
+      const titulo = jaraTituloDeSlug(p.slug).replace(/["\\]/g, ' ').trim() || p.slug.replace(/-/g, ' ');
+      return 'a' + i + ': Media(search:"' + titulo + '", type: ANIME) { coverImage { extraLarge large } }';
+    }).join(' ');
+    let datos = null;
+    try {
+      const r = await traer('https://graphql.anilist.co', { json: { query: 'query { ' + alias + ' }' }, timeoutMs: 10000 });
+      consultas++;
+      try { datos = JSON.parse(r.text || '{}').data; } catch (eJ) { datos = null; }
+    } catch (eA) {
+      log('jara pintor: la consulta a AniList falló (' + ((eA && eA.message) || String(eA)) + ')');
+      break;
+    }
+    for (let i = 0; i < lote.length; i++) {
+      const nodo = datos ? datos['a' + i] : null;
+      const url = nodo && nodo.coverImage ? (nodo.coverImage.extraLarge || nodo.coverImage.large) : '';
+      try { kino.storage.set('ajJaraKitsu:' + lote[i].slug, url || '-'); } catch (eS) {}
+      if (url) { lote[i].it.poster = url; cubiertas++; }
+    }
+  }
+  if (consultas) log('jara pintor: ' + consultas + ' consultas a AniList, ' + cubiertas + ' cubiertas puestas');
+}
+
 /* v0.9.6 — descubrimiento COMPARTIDO: en la portada las 6 filas corren
  * en paralelo y antes cada una recorría las bases por su cuenta (18
  * muertas de DNS por llamada: el tope de 60 otra vez en la mira). Ahora
@@ -5210,7 +5271,10 @@ registrarFuente({
   async portada(solo) {
     let defs = [
       { id: 'jara-emision', titulo: 'En emisión · AnimeJara', ref: 'jara-emision', camino: '/emision' },
-      { id: 'jara-catalogo', titulo: 'Catálogo · AnimeJara', ref: 'jara-catalogo', camino: '/catalogo' },
+      /* v0.9.9: la fila «Catálogo» se retira — buzz no tiene /catalogo
+       * NI /anime/ (404 sin cuerpo los dos, Registro 23:10-23:12): la
+       * fila estaba muerta de hecho y pagaba 2 peticiones muertas por
+       * armado al tope de Kino. */
       /* v0.6.24: géneros verificados por sonda v39 — todos responden
        * 200 y pagan con /genero/<slug>/page/N/ (estilo WordPress). */
       { id: 'jara-genero-accion', titulo: 'Acción · AnimeJara', ref: 'jara-genero-accion', camino: '/genero/accion' },
@@ -5255,9 +5319,12 @@ registrarFuente({
     const filas = [];
     for (const fila of rtas) if (fila) filas.push(fila);
     if (filas.length) {
-      /* v0.9.6 — diagnóstico de pósters: el Inicio de jara lista pero los
-       * cuadros salen en blanco. Si los pósters apuntan a un host fuera
-       * del manifiesto, Kino los bloquea: aquí queda la lista de hosts. */
+      /* v0.9.9 «EL PINTOR DE ANILIST»: los pósters de henaojara exigen
+       * Referer y el cargador de Kino no lo manda (sonda del vitral,
+       * Registro 23:10: desnuda 403) — las cubiertas de AniList viajan
+       * en su lugar, con caché eterna. La sonda del vitral se retira:
+       * su veredicto ya está en los Registros. */
+      try { await jaraPintarAniList(filas); } catch (ePk) {}
       try {
         const hosts = {};
         for (const fila of filas) for (const it of (fila.items || [])) {
@@ -5267,31 +5334,6 @@ registrarFuente({
         const lista = Object.keys(hosts).slice(0, 8).join(', ');
         if (lista) log('jara: imágenes en ' + lista);
       } catch (eIm) {}
-      /* v0.9.8 «LA SONDA DEL VITRAL»: corre UNA vez por versión y
-       * sentencia qué ve un fetch SIN Referer (lo que hace el cargador
-       * de imágenes de Kino al bajar una URL directa de fila) y qué
-       * ven dos espejos públicos. Con su veredicto se cura la fila
-       * (URL desnuda, URL por espejo) o se declara honestamente. */
-      try {
-        const muestra = filas[0] && filas[0].items && filas[0].items[0] && filas[0].items[0].poster;
-        if (typeof muestra === 'string' && muestra.indexOf('http') === 0 && !kino.storage.get('ajJaraSonda:' + VERSION)) {
-          kino.storage.set('ajJaraSonda:' + VERSION, '1');
-          const probar = async function (etiqueta, url) {
-            try {
-              const rs = await kino.fetch(url, { timeoutMs: 8000, maxBytes: 262145 });
-              const ct2 = ((rs.headers && (rs.headers['content-type'] || rs.headers['Content-Type'])) || '');
-              log('jara sonda «' + etiqueta + '»: status ' + rs.status + ' ' + ct2.slice(0, 40) + (rs.truncated ? ' (+256KB)' : ''));
-            } catch (eS2) {
-              log('jara sonda «' + etiqueta + '»: falló (' + ((eS2 && eS2.message) || String(eS2)) + ')');
-            }
-          };
-          await Promise.all([
-            probar('desnuda', muestra),
-            probar('weserv', 'https://images.weserv.nl/?url=' + encodeURIComponent(muestra.replace(/^https?:\/\//i, ''))),
-            probar('codetabs', 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(muestra))
-          ]);
-        }
-      } catch (eSon) {}
     }
     return filas;
   },
@@ -5470,45 +5512,59 @@ registrarFuente({
      * y se valida por contenido — un 404 de verdad no trae «enlaces» ni
      * «streamhj», y esos sí se quedan en el error honesto. */
     const r = await jaraTraerRonda(caminoEp, { timeoutMs: 10000, cuerpoSiempre: true });
+    let embeds = [];
     if (!r.text || !/const\s+enlaces|streamhj\.top/i.test(r.text)) {
-      /* v0.9.7 — diagnóstico del player: si el episodio del dominio
-       * nuevo trae el video por otra vía, el Registro lo sentencia. */
-      /* v0.9.8 «LA RADIOGRAFÍA»: la página del episodio de buzz trae
-       * 56K letras, 0 iframes y 2 marcas (Registro 22:54) — el player
-       * vive en otra vía. Ahora el Registro guarda los <script src>,
-       * el recuento de palabras clave de players y las URLs escondidas
-       * en atributos data-*, para sentenciar de dónde cuelga el video. */
+      /* v0.9.9 «LOS BOTONES DEL CAPITULO»: la radiografía (Registro
+       * 23:11) sentenció dónde vive el player del dominio nuevo:
+       * atributos data-player (8 por página) que activa capitulo.js.
+       * Los valores viajan en base64 o URL pelada; se decodifican y
+       * los que parecen embeds entran al flujo de servidores de
+       * abajo. Si no, la radiografía ampliada enseña los valores
+       * crudos y el arranque de capitulo.js para la siguiente cura. */
       const tRad = r.text || '';
-      const iframes = (tRad.match(/<iframe\b/gi) || []).length;
-      const marcas = (tRad.match(/streamhj|streamtape|dood|mega\.nz|mp4upload|filemoon|vidmoly|solidfile|smoothpre|playvrms|animejara|hj\./gi) || []).length;
-      const scripts = [];
-      const sRe = /<script\b[^>]*\bsrc\s*=\s*["']([^"']{6,200})["']/gi;
-      let sm2;
-      while ((sm2 = sRe.exec(tRad)) && scripts.length < 10) {
-        if (scripts.indexOf(sm2[1]) < 0) scripts.push(sm2[1]);
+      const brutosDP = [];
+      const dpRe = /data-player\s*=\s*["']([^"']{4,500})["']/gi;
+      let dpm;
+      while ((dpm = dpRe.exec(tRad)) && brutosDP.length < 10) brutosDP.push(dpm[1]);
+      const candidatas = [];
+      for (const bruto of brutosDP) {
+        let u = '';
+        if (/^https?:\/\//i.test(bruto)) u = bruto;
+        else if (/^[A-Za-z0-9+/=_-]{8,}$/.test(bruto)) {
+          const dec = b64Texto(String(bruto).replace(/-/g, '+').replace(/_/g, '/')) || b64Latin1(String(bruto).replace(/-/g, '+').replace(/_/g, '/'));
+          if (/^https?:\/\//i.test(dec)) u = dec;
+        }
+        if (u && candidatas.indexOf(u) < 0) candidatas.push(u);
       }
-      const claves = {};
-      const ckRe = /streamhj|filemoon|dood|streamtape|vidmoly|megacloud|jwplayer|videojs|plyr|hls\.js|\.m3u8|\.mp4|admin-ajax|ajaxurl|data-src|data-url|data-post|data-link|data-player|window\./gi;
-      let ck;
-      while ((ck = ckRe.exec(tRad))) {
-        const k2 = ck[0].toLowerCase();
-        claves[k2] = (claves[k2] || 0) + 1;
+      if (candidatas.length) {
+        log('jara episodio «' + epslug + '»: ' + brutosDP.length + ' data-player → ' + candidatas.length + ' embeds: ' + candidatas.slice(0, 4).join(' | ').slice(0, 400));
+        embeds = candidatas.slice(0, 4);
+      } else {
+        const iframes = (tRad.match(/<iframe\b/gi) || []).length;
+        const marcas = (tRad.match(/streamhj|streamtape|dood|mega\.nz|mp4upload|filemoon|vidmoly|solidfile|smoothpre|playvrms|animejara|hj\./gi) || []).length;
+        const muestraDP = brutosDP.slice(0, 4).join(' § ').slice(0, 400);
+        let cabezaJs = '';
+        if (!kino.storage.get('ajJaraCapJs')) {
+          try {
+            const rc = await traer(jaraBaseDe() + '/js/capitulo.js', { headers: { Referer: jaraBaseDe() + '/', 'User-Agent': UA }, timeoutMs: 9000 });
+            if (rc.ok && rc.text) {
+              cabezaJs = rc.text.slice(0, 700);
+              try { kino.storage.set('ajJaraCapJs', rc.text.slice(0, 4000)); } catch (eCJ) {}
+            }
+          } catch (eCap) {}
+        } else {
+          cabezaJs = String(kino.storage.get('ajJaraCapJs') || '').slice(0, 700);
+        }
+        log('jara episodio «' + epslug + '»: sin player legible (letras=' + tRad.length + ' iframes=' + iframes + ' marcas=' + marcas + ' data-player=' + brutosDP.length + '); valores: ' + (muestraDP || '(ninguno)') + '; capitulo.js: ' + (cabezaJs.replace(/\s+/g, ' ').slice(0, 500) || '(no llegó)'));
+        throw kino.error('not_found', 'AnimeJara no entregó el episodio', {
+          userMessage: 'No se pudo abrir este episodio en AnimeJara.'
+        });
       }
-      const resumen = Object.keys(claves).map(function (k3) { return k3 + '=' + claves[k3]; }).join(', ');
-      const datas = [];
-      const dRe = /data-[a-z-]+\s*=\s*["'](?:https?:)?\/\/[^"']{6,180}["']/gi;
-      let dm2;
-      while ((dm2 = dRe.exec(tRad)) && datas.length < 5) datas.push(dm2[0].slice(0, 140));
-      log('jara episodio «' + epslug + '»: radiografía (letras=' + tRad.length + ' iframes=' + iframes + ' marcas=' + marcas + '); scripts: ' + (scripts.join(' | ').slice(0, 600) || '(ninguno)') + '; claves: ' + (resumen || '(ninguna)') + '; data-URLs: ' + (datas.join(' | ').slice(0, 500) || '(ninguna)'));
-      throw kino.error('not_found', 'AnimeJara no entregó el episodio', {
-        userMessage: 'No se pudo abrir este episodio en AnimeJara.'
-      });
     }
     /* El player vive en streamhj.top: la página trae el array «enlaces»
      * (un embed por idioma; japonés, latino, castellano) y su botón
      * correspondiente con el nombre del idioma. Cada embed lista sus
      * hosters en onclick playVideo('URL'). */
-    let embeds = [];
     const enlacesM = /const\s+enlaces\s*=\s*\[([\s\S]{0,4000}?)\]/.exec(r.text);
     if (enlacesM) {
       const uRe = /["']([^"']+)["']/g;
@@ -9371,7 +9427,7 @@ const NUCLEO_TODAS = {
   otv: ['otv-emision', 'otv-eps', 'otv-animes'],
   ayt: ['ayt-latest', 'ayt-peliculas'],
   eas: ['eas-eps', 'eas-sub', 'eas-lat', 'eas-popular'],
-  jara: ['jara-emision', 'jara-catalogo'],
+  jara: ['jara-emision', 'jara-genero-accion'],
   /* v0.6.60: VerAnime sale (muro CF eterno) y entra Anime-JL.
    * v0.6.66: CrisAnime y Vitt salen (acortadores con muro de JS).
    * v0.6.67: AySDO sale también — descargas tras ouo.io y sin
