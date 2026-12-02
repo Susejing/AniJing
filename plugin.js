@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.7';
+const VERSION = '0.9.8';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -4967,8 +4967,13 @@ async function jaraTraerCatalogo(camino, opciones, num) {
   const o = opciones || {};
   const r = await jaraTraerRonda('/catalogo' + (num > 1 ? '?page=' + num : ''), o);
   if (r.ok && r.text) return r;
+  /* v0.9.8: el plan B deja rastro — el Registro 22:53 mostró la fila
+   * «Catálogo» muerta sin una línea del intento /anime/, imposible de
+   * sentenciar si el plan B corrió o no. */
+  log('jara catálogo: /catalogo no sirvió (' + motivoDeR(r) + '), pruebo /anime/');
   const r2 = await jaraTraerRonda('/anime/' + (num > 1 ? '?page=' + num : ''), o);
   if (r2.ok && r2.text) return r2;
+  log('jara catálogo: /anime/ tampoco sirvió (' + motivoDeR(r2) + ')');
   return r;
 }
 
@@ -5114,6 +5119,14 @@ function jaraTarjetas(html, base) {
      * el sitio exige su Referer, la misma medicina de az/iva. La URL
      * viaja al almacén y la tarjeta pide el póster SERVIDO por el
      * plugin (handle «jara-poster-<slug>»). */
+    /* v0.9.8 «EL VITRAL Y EL RETRATO»: las FILAS vuelven a viajar con
+     * la URL DIRECTA — el Registro 22:53 (0.9.7) sentenció que Kino no
+     * le pide los handles al plugin en las filas de las pantallas
+     * (cero llamadas image() con handles válidos en el estado), y el
+     * camino probado para filas es que Kino baje las imágenes él solo
+     * (lección 0.6.50). La FICHA conserva el retratista (probado en el
+     * Registro 22:54:05). La URL sigue sembrándose en el almacén para
+     * el retratista y para la sonda del vitral. */
     const posterAbs = absolutizar(poster, baseViva);
     if (posterAbs.indexOf('http') === 0) {
       try { kino.storage.set('ajJaraPoster:' + slug, posterAbs); } catch (eJP) {}
@@ -5122,9 +5135,7 @@ function jaraTarjetas(html, base) {
       id: 'jara-' + slug,
       ref: 'jara:' + slug,
       title: titulo.slice(0, 200),
-      poster: posterAbs.indexOf('http') === 0
-        ? { source: 'plugin', handle: 'jara-poster-' + slug }
-        : posterAbs,
+      poster: posterAbs,
       kind: 'series'
     });
   }
@@ -5256,6 +5267,31 @@ registrarFuente({
         const lista = Object.keys(hosts).slice(0, 8).join(', ');
         if (lista) log('jara: imágenes en ' + lista);
       } catch (eIm) {}
+      /* v0.9.8 «LA SONDA DEL VITRAL»: corre UNA vez por versión y
+       * sentencia qué ve un fetch SIN Referer (lo que hace el cargador
+       * de imágenes de Kino al bajar una URL directa de fila) y qué
+       * ven dos espejos públicos. Con su veredicto se cura la fila
+       * (URL desnuda, URL por espejo) o se declara honestamente. */
+      try {
+        const muestra = filas[0] && filas[0].items && filas[0].items[0] && filas[0].items[0].poster;
+        if (typeof muestra === 'string' && muestra.indexOf('http') === 0 && !kino.storage.get('ajJaraSonda:' + VERSION)) {
+          kino.storage.set('ajJaraSonda:' + VERSION, '1');
+          const probar = async function (etiqueta, url) {
+            try {
+              const rs = await kino.fetch(url, { timeoutMs: 8000, maxBytes: 262145 });
+              const ct2 = ((rs.headers && (rs.headers['content-type'] || rs.headers['Content-Type'])) || '');
+              log('jara sonda «' + etiqueta + '»: status ' + rs.status + ' ' + ct2.slice(0, 40) + (rs.truncated ? ' (+256KB)' : ''));
+            } catch (eS2) {
+              log('jara sonda «' + etiqueta + '»: falló (' + ((eS2 && eS2.message) || String(eS2)) + ')');
+            }
+          };
+          await Promise.all([
+            probar('desnuda', muestra),
+            probar('weserv', 'https://images.weserv.nl/?url=' + encodeURIComponent(muestra.replace(/^https?:\/\//i, ''))),
+            probar('codetabs', 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(muestra))
+          ]);
+        }
+      } catch (eSon) {}
     }
     return filas;
   },
@@ -5437,9 +5473,33 @@ registrarFuente({
     if (!r.text || !/const\s+enlaces|streamhj\.top/i.test(r.text)) {
       /* v0.9.7 — diagnóstico del player: si el episodio del dominio
        * nuevo trae el video por otra vía, el Registro lo sentencia. */
-      const iframes = ((r.text || '').match(/<iframe\b/gi) || []).length;
-      const marcas = ((r.text || '').match(/streamhj|streamtape|dood|mega\.nz|mp4upload|filemoon|vidmoly|solidfile|smoothpre|playvrms|animejara|hj\./gi) || []).length;
-      log('jara episodio «' + epslug + '»: la página no trae el player conocido (letras=' + (r.text || '').length + ' iframes=' + iframes + ' marcas=' + marcas + ')');
+      /* v0.9.8 «LA RADIOGRAFÍA»: la página del episodio de buzz trae
+       * 56K letras, 0 iframes y 2 marcas (Registro 22:54) — el player
+       * vive en otra vía. Ahora el Registro guarda los <script src>,
+       * el recuento de palabras clave de players y las URLs escondidas
+       * en atributos data-*, para sentenciar de dónde cuelga el video. */
+      const tRad = r.text || '';
+      const iframes = (tRad.match(/<iframe\b/gi) || []).length;
+      const marcas = (tRad.match(/streamhj|streamtape|dood|mega\.nz|mp4upload|filemoon|vidmoly|solidfile|smoothpre|playvrms|animejara|hj\./gi) || []).length;
+      const scripts = [];
+      const sRe = /<script\b[^>]*\bsrc\s*=\s*["']([^"']{6,200})["']/gi;
+      let sm2;
+      while ((sm2 = sRe.exec(tRad)) && scripts.length < 10) {
+        if (scripts.indexOf(sm2[1]) < 0) scripts.push(sm2[1]);
+      }
+      const claves = {};
+      const ckRe = /streamhj|filemoon|dood|streamtape|vidmoly|megacloud|jwplayer|videojs|plyr|hls\.js|\.m3u8|\.mp4|admin-ajax|ajaxurl|data-src|data-url|data-post|data-link|data-player|window\./gi;
+      let ck;
+      while ((ck = ckRe.exec(tRad))) {
+        const k2 = ck[0].toLowerCase();
+        claves[k2] = (claves[k2] || 0) + 1;
+      }
+      const resumen = Object.keys(claves).map(function (k3) { return k3 + '=' + claves[k3]; }).join(', ');
+      const datas = [];
+      const dRe = /data-[a-z-]+\s*=\s*["'](?:https?:)?\/\/[^"']{6,180}["']/gi;
+      let dm2;
+      while ((dm2 = dRe.exec(tRad)) && datas.length < 5) datas.push(dm2[0].slice(0, 140));
+      log('jara episodio «' + epslug + '»: radiografía (letras=' + tRad.length + ' iframes=' + iframes + ' marcas=' + marcas + '); scripts: ' + (scripts.join(' | ').slice(0, 600) || '(ninguno)') + '; claves: ' + (resumen || '(ninguna)') + '; data-URLs: ' + (datas.join(' | ').slice(0, 500) || '(ninguna)'));
       throw kino.error('not_found', 'AnimeJara no entregó el episodio', {
         userMessage: 'No se pudo abrir este episodio en AnimeJara.'
       });
