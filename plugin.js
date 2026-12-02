@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.6';
+const VERSION = '0.9.7';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -4959,6 +4959,19 @@ function jaraBaseGuardar(b) {
   try { kino.storage.set('jaraBase', b); } catch (eS) {}
 }
 
+/* v0.9.7 — el catálogo del dominio nuevo no existe en /catalogo (Registro
+ * 12:52: «status 404 sin cuerpo» en cada intento): se cae a /anime/, el
+ * índice de series de WordPress. Paginación: /anime/ usa ?page=N igual
+ * que /catalogo. */
+async function jaraTraerCatalogo(camino, opciones, num) {
+  const o = opciones || {};
+  const r = await jaraTraerRonda('/catalogo' + (num > 1 ? '?page=' + num : ''), o);
+  if (r.ok && r.text) return r;
+  const r2 = await jaraTraerRonda('/anime/' + (num > 1 ? '?page=' + num : ''), o);
+  if (r2.ok && r2.text) return r2;
+  return r;
+}
+
 /* v0.9.6 — descubrimiento COMPARTIDO: en la portada las 6 filas corren
  * en paralelo y antes cada una recorría las bases por su cuenta (18
  * muertas de DNS por llamada: el tope de 60 otra vez en la mira). Ahora
@@ -5096,15 +5109,72 @@ function jaraTarjetas(html, base) {
     if (!poster) continue;
     vistos.add(slug);
     if (!titulo || titulo.length < 2) titulo = slugATitulo(slug);
+    /* v0.9.7 «EL RETRATISTA DE JARA»: los pósters del dominio nuevo
+     * (todos en henaojara.buzz, host aprobado) no cargan por directo:
+     * el sitio exige su Referer, la misma medicina de az/iva. La URL
+     * viaja al almacén y la tarjeta pide el póster SERVIDO por el
+     * plugin (handle «jara-poster-<slug>»). */
+    const posterAbs = absolutizar(poster, baseViva);
+    if (posterAbs.indexOf('http') === 0) {
+      try { kino.storage.set('ajJaraPoster:' + slug, posterAbs); } catch (eJP) {}
+    }
     items.push({
       id: 'jara-' + slug,
       ref: 'jara:' + slug,
       title: titulo.slice(0, 200),
-      poster: absolutizar(poster, baseViva),
+      poster: posterAbs.indexOf('http') === 0
+        ? { source: 'plugin', handle: 'jara-poster-' + slug }
+        : posterAbs,
       kind: 'series'
     });
   }
   return items;
+}
+
+/* v0.9.7 «EL RETRATISTA DE JARA»: el póster servido. La URL vive en el
+ * almacén (la siembra jaraTarjetas al parsear cada tarjeta) y aquí se
+ * baja con el Referer del sitio (sin él el directo sale en blanco).
+ * Grifo propio de 14 pósters por 10 minutos: la lección de az/iva, el
+ * tope de 60 peticiones de Kino murió dos veces por esta boca. */
+const JARA_POSTER_VENTANA_MS = 600000;
+const JARA_POSTER_TOPE = 14;
+let jaraPosterMarcas = [];
+async function jaraPosterDe(slug) {
+  const ahora = Date.now();
+  jaraPosterMarcas = jaraPosterMarcas.filter(function (t) { return ahora - t < JARA_POSTER_VENTANA_MS; });
+  if (jaraPosterMarcas.length >= JARA_POSTER_TOPE) {
+    throw kino.error('unavailable', 'jara póster «' + slug + '»: grifo de peticiones lleno (Kino reintenta en unos minutos)');
+  }
+  jaraPosterMarcas.push(ahora);
+  let url = '';
+  try { url = String(kino.storage.get('ajJaraPoster:' + slug) || ''); } catch (eS) { url = ''; }
+  if (url.indexOf('http') !== 0) {
+    log('jara póster «' + slug + '»: sin URL guardada');
+    throw kino.error('unavailable', 'jara póster «' + slug + '»: sin URL guardada');
+  }
+  const base2 = jaraBaseDe();
+  let r = null;
+  try {
+    r = await kino.fetch(url, { headers: { Referer: base2 + '/', 'User-Agent': UA }, timeoutMs: 9000, maxBytes: 262145 });
+  } catch (eF) {
+    log('jara póster «' + slug + '»: la imagen no llegó (' + ((eF && eF.message) || String(eF)) + ')');
+    throw kino.error('unavailable', 'jara póster «' + slug + '»: la imagen no llegó');
+  }
+  const ct = ((r.headers && (r.headers['content-type'] || r.headers['Content-Type'])) || '');
+  if (r && r.status === 200 && r.truncated !== true && !/text\/html/i.test(ct)) {
+    let bytes = '';
+    try { bytes = r.base64(); if (bytes && typeof bytes.then === 'function') bytes = await bytes; } catch (eB) { bytes = ''; }
+    if (bytes) {
+      let mime = 'image/jpeg';
+      if (/webp/i.test(ct)) mime = 'image/webp';
+      else if (/png/i.test(ct)) mime = 'image/png';
+      const kb = Math.round((bytes.length * 3 / 4) / 102.4) / 10;
+      log('jara póster servido «' + slug + '» (' + (url.split('/').pop() || slug) + '): ' + kb + ' KB, ' + mime);
+      return { bytes: bytes, mime: mime };
+    }
+  }
+  log('jara póster «' + slug + '»: status ' + (r && r.status) + (r && r.truncated ? ' (pesa más del tope de Kino, 256 KB)' : '') + (/text\/html/i.test(ct) ? ' (llegó HTML, no imagen)' : ''));
+  throw kino.error('unavailable', 'jara póster «' + slug + '»: la imagen no llegó');
 }
 
 registrarFuente({
@@ -5145,7 +5215,10 @@ registrarFuente({
     }
     const rtas = await Promise.all(defs.map(async (def) => {
       try {
-        const r = await jaraTraerRonda(def.camino, { timeoutMs: 10000 }, function (rr) { return jaraTarjetas(rr.text).length > 0; });
+        const sirveFila = function (rr) { return jaraTarjetas(rr.text).length > 0; };
+        const r = def.id === 'jara-catalogo'
+          ? await jaraTraerCatalogo(def.camino, { timeoutMs: 10000 }, 1)
+          : await jaraTraerRonda(def.camino, { timeoutMs: 10000 }, sirveFila);
         if (!r.ok) {
           /* v0.9.3: la fila que muere callada ya firma: el Registro del
            * teléfono (1 dic) enseñó la portada VACÍA sin una sola línea,
@@ -5214,8 +5287,12 @@ registrarFuente({
     if (num > 1 && ref === 'jara-catalogo') caminoCompleto = camino + '?page=' + num;
     else if (num > 1 && esGenero) caminoCompleto = camino + '/page/' + num + '/';
     else caminoCompleto = camino;
-    /* v0.9.5: la hoja también recorre las bases (la ganadora manda). */
-    const r = await jaraTraerRonda(caminoCompleto, { timeoutMs: 12000 });
+    /* v0.9.5: la hoja también recorre las bases (la ganadora manda).
+     * v0.9.7: el catálogo del dominio nuevo no tiene /catalogo (el
+     * Registro lo sentenció): se cae a /anime/, el índice de series. */
+    const r = ref === 'jara-catalogo'
+      ? await jaraTraerCatalogo(null, { timeoutMs: 12000 }, num)
+      : await jaraTraerRonda(caminoCompleto, { timeoutMs: 12000 });
     if (!r.ok) {
       /* fin de riel callado: el género llegó a su última página y el
        * sitio contestó 404 — la hoja se cierra sin escándalo. */
@@ -5281,6 +5358,35 @@ registrarFuente({
       if (cm) pares.push({ season: 1, count: Math.min(parseInt(cm[1], 10), 200) });
     }
     if (!pares.length) {
+      /* v0.9.7 — el patrón del dominio nuevo (Registro 21:59, sentencia
+       * del diagnóstico de la 0.9.6): la ficha de henaojara cuelga TODOS
+       * los capítulos como anclas directas /ver/<slug>-episodio-N, sin
+       * data-season ni «N episodios». La lista sale de ellas. */
+      const buzzRe = /\/ver\/([a-z0-9-]+)-episodio-(\d+)/gi;
+      const numeros = [];
+      const vistosN = {};
+      let bm;
+      while ((bm = buzzRe.exec(texto)) && numeros.length < 400) {
+        if (bm[1] !== slug) continue;
+        const nb = parseInt(bm[2], 10);
+        if (!nb || vistosN[nb]) continue;
+        vistosN[nb] = 1;
+        numeros.push(nb);
+      }
+      if (numeros.length) {
+        numeros.sort(function (a, b) { return a - b; });
+        const listaB = [];
+        for (const nb of numeros) {
+          listaB.push({
+            season: 1,
+            number: nb,
+            ref: 'jara:' + slug + '-episodio-' + nb + ':' + nb,
+            title: 'Episodio ' + nb
+          });
+        }
+        log('jara ficha «' + slug + '»: ' + listaB.length + ' episodios del patrón nuevo (/ver/<slug>-episodio-N)');
+        return { series: { title: slugATitulo(slug), poster: { source: 'plugin', handle: 'jara-poster-' + slug } }, episodes: listaB };
+      }
       /* v0.9.6 — diagnóstico de la ficha del dominio nuevo: el Registro
        * guarda tamaño, temporadas y una muestra de anclas para sentenciar
        * la estructura real de henaojara.buzz. */
@@ -5314,13 +5420,26 @@ registrarFuente({
   },
 
   async resolver(epslug, n, idx) {
-    const epUrl = BASE_JARA + '/episode/' + epslug + '/';
+    /* v0.9.7: dos plantillas de episodio. La vieja (/episode/<slug>/, la
+     * del animejara.com de siempre) y la del dominio nuevo
+     * (/ver/<slug>-episodio-N, Registro 21:59): el ref la decide
+     * («jara:serie-episodio-3:3» vs «jara:serie-1x3:3»). Y la página del
+     * episodio viaja por la RONDA (antes iba derecha a BASE_JARA, el
+     * dominio con DNS muerto en el teléfono). */
+    const esNuevo = /-episodio-\d+$/.test(epslug);
+    const caminoEp = esNuevo ? '/ver/' + epslug : '/episode/' + epslug + '/';
+    const epUrl = jaraBaseDe() + caminoEp;
     /* v0.6.10: AnimeJara sirve esta página con estado 404 y el contenido
      * completo adentro (título, enlaces, iframe): se lee el cuerpo igual
      * y se valida por contenido — un 404 de verdad no trae «enlaces» ni
      * «streamhj», y esos sí se quedan en el error honesto. */
-    const r = await traer(epUrl, { headers: { Referer: BASE_JARA + '/' }, timeoutMs: 10000, cuerpoSiempre: true });
+    const r = await jaraTraerRonda(caminoEp, { timeoutMs: 10000, cuerpoSiempre: true });
     if (!r.text || !/const\s+enlaces|streamhj\.top/i.test(r.text)) {
+      /* v0.9.7 — diagnóstico del player: si el episodio del dominio
+       * nuevo trae el video por otra vía, el Registro lo sentencia. */
+      const iframes = ((r.text || '').match(/<iframe\b/gi) || []).length;
+      const marcas = ((r.text || '').match(/streamhj|streamtape|dood|mega\.nz|mp4upload|filemoon|vidmoly|solidfile|smoothpre|playvrms|animejara|hj\./gi) || []).length;
+      log('jara episodio «' + epslug + '»: la página no trae el player conocido (letras=' + (r.text || '').length + ' iframes=' + iframes + ' marcas=' + marcas + ')');
       throw kino.error('not_found', 'AnimeJara no entregó el episodio', {
         userMessage: 'No se pudo abrir este episodio en AnimeJara.'
       });
@@ -5353,7 +5472,7 @@ registrarFuente({
       if (queda() < 12000) break;
       let txtEmb = '';
       try {
-        const re2 = await traer(embeds[e], { headers: { Referer: BASE_JARA + '/', 'User-Agent': UA }, timeoutMs: 9000, cuerpoSiempre: true });
+        const re2 = await traer(embeds[e], { headers: { Referer: jaraBaseDe() + '/', 'User-Agent': UA }, timeoutMs: 9000, cuerpoSiempre: true });
         if (re2.text) txtEmb = re2.text;
       } catch (e2) {
         log('embed de AnimeJara falló', (e2 && e2.message) || String(e2));
@@ -5380,7 +5499,7 @@ registrarFuente({
     const todos = servers.concat(servidoresDePagina(r.text).filter(function (s) { return s.tipo !== 'multi'; }));
     return await probarConCaptura(epUrl, todos, idx, function (i) {
       return 'jara:' + epslug + ':' + (n || 1) + ':' + i;
-    }, 'AnimeJara', BASE_JARA);
+    }, 'AnimeJara', jaraBaseDe());
   }
 });
 
@@ -10062,6 +10181,11 @@ async function image(arg) {
    * (con caché en kino.storage y grifo de caudal). */
   if (handle.indexOf('az-poster-') === 0) {
     return await azPosterDe(handle.slice('az-poster-'.length));
+  }
+  /* v0.9.7: los pósters de AnimeJara viajan SERVIDOS (el sitio exige su
+   * Referer: por directo salen todos en blanco, Registro 21:59). */
+  if (handle.indexOf('jara-poster-') === 0) {
+    return await jaraPosterDe(handle.slice('jara-poster-'.length));
   }
   /* v0.6.46: los pósters de BeatZ viajan con handle «btz-poster-<slug>»
    * y aquí se sirve su cadena: patrón del almacén primero, og:image de
