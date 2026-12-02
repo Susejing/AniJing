@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.13';
+const VERSION = '0.9.14';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -4987,10 +4987,16 @@ async function jaraTraerCatalogo(camino, opciones, num) {
  * espejo weserv ni siquiera lo deja Kino). Los covers de AniList sí se
  * dejan traer por cualquiera y Kino los pinta en las filas él solo
  * (el camino probado). Una consulta GraphQL POR FILA (hasta 16 alias
- * en un solo POST), caché eterna en storage («ajJaraKitsu:<slug>», el
- * cover de una serie no cambia; «-» guarda la miss para no rebuscar),
+ * en un solo POST), caché eterna en storage («ajJaraKitsu2:<slug>», el
+ * cover de una serie no cambia; «-» guarda la miss SOLO si AniList
+ * contestó 200 con data, un fracaso de transporte no se cachea y
+ * reintenta; la clave «2» escapa de los «-» envenenados de la 0.9.10),
  * techo de 3 consultas por armado y retiro callado si el tope de Kino
- * asoma. Título desde el slug: se le quita el idioma y la temporada. */
+ * asoma. Título desde el slug: se le quita el idioma y la temporada.
+ * (Nota v0.9.14: este pintor estuvo aparcado una noche porque su
+ * versión de entonces se publicó con el bloque de exportación de
+ * banco pegado al final y Kino no pudo cargar el plugin; el pintor
+ * era inocente. La 0.9.14 lo reintegra ya con el diagnóstico.) */
 function jaraTituloDeSlug(slug) {
   let s = String(slug || '');
   s = s.replace(/-(?:sub-)?(?:castellano|espanol|latino)$/i, '');
@@ -5003,12 +5009,13 @@ async function jaraPintarAniList(filas) {
   if (Date.now() < topePausaHasta) return;
   let consultas = 0;
   let cubiertas = 0;
+  let fallos = 0;
   for (const fila of filas) {
     const pendientes = [];
     for (const it of (fila.items || [])) {
       const slug = String((it && it.ref) || '').slice(5);
       if (!slug) continue;
-      const guardado = kino.storage.get('ajJaraKitsu:' + slug);
+      const guardado = kino.storage.get('ajJaraKitsu2:' + slug);
       if (guardado && guardado !== '-') {
         it.poster = String(guardado);
         cubiertas++;
@@ -5025,23 +5032,39 @@ async function jaraPintarAniList(filas) {
     }).join(' ');
     let datos = null;
     try {
-      const r = await traer('https://graphql.anilist.co', { json: { query: 'query { ' + alias + ' }' }, timeoutMs: 10000 });
+      /* v0.9.11: cuerpoSiempre — si AniList contesta 400/403/429 con su
+       * JSON de errores, traer descartaba el cuerpo y el pintor quedaba
+       * mudo («3 consultas, 0 cubiertas» sin una palabra). Ahora la
+       * primera consulta fallida dice su status y lo que AniList
+       * contestó. La miss «-» SOLO se guarda con 200 y data (miss de
+       * verdad); un fracaso de transporte no cachea y reintenta. */
+      const r = await traer('https://graphql.anilist.co', { json: { query: 'query { ' + alias + ' }' }, timeoutMs: 10000, cuerpoSiempre: true });
       consultas++;
-      try { datos = JSON.parse(r.text || '{}').data; } catch (eJ) { datos = null; }
+      let parsed = null;
+      try { parsed = JSON.parse(r.text || '{}'); } catch (eJ) { parsed = null; }
+      if (r.ok && parsed && parsed.data) datos = parsed.data;
+      else {
+        fallos++;
+        if (fallos === 1) {
+          const cabeza = String(r.text || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+          const rebote = r.error ? ' (' + String((r.error && r.error.message) || r.error).slice(0, 110) + ')' : '';
+          log('jara pintor: AniList no dio cubiertas (status ' + r.status + rebote + (cabeza ? ', dice: ' + cabeza : ', sin cuerpo') + ')');
+        }
+      }
     } catch (eA) {
-      log('jara pintor: la consulta a AniList falló (' + ((eA && eA.message) || String(eA)) + ')');
+      fallos++;
+      if (fallos === 1) log('jara pintor: la consulta a AniList falló (' + ((eA && eA.message) || String(eA)) + ')');
       break;
     }
     for (let i = 0; i < lote.length; i++) {
       const nodo = datos ? datos['a' + i] : null;
       const url = nodo && nodo.coverImage ? (nodo.coverImage.extraLarge || nodo.coverImage.large) : '';
-      try { kino.storage.set('ajJaraKitsu:' + lote[i].slug, url || '-'); } catch (eS) {}
+      if (datos) { try { kino.storage.set('ajJaraKitsu2:' + lote[i].slug, url || '-'); } catch (eS) {} }
       if (url) { lote[i].it.poster = url; cubiertas++; }
     }
   }
-  if (consultas) log('jara pintor: ' + consultas + ' consultas a AniList, ' + cubiertas + ' cubiertas puestas');
+  if (consultas) log('jara pintor: ' + consultas + ' consultas a AniList, ' + cubiertas + ' cubiertas puestas' + (fallos ? ', ' + fallos + ' fallidas' : ''));
 }
-
 /* v0.9.6 — descubrimiento COMPARTIDO: en la portada las 6 filas corren
  * en paralelo y antes cada una recorría las bases por su cuenta (18
  * muertas de DNS por llamada: el tope de 60 otra vez en la mira). Ahora
@@ -5853,12 +5876,32 @@ registrarFuente({
     }
     log('jl ficha «' + slug + '»: ' + lista.length + ' episodios de ' + (texto.match(/episodio-\d+/gi) || []).length + ' menciones (' + texto.length + ' letras)');
     if (!lista.length) {
-      /* v0.6.62: la muestra ahora apunta a la PRIMERA mención de
-       * episodio-N (no al encabezado «Lista de episodios», que no dice
-       * nada de cómo vive el enlace). 250 letras atrás y 350 adelante. */
+      /* v0.6.62: la muestra apunta a la PRIMERA mención de episodio-N
+       * (250 letras atrás y 350 adelante).
+       * v0.9.14 «El censo de la ficha»: la ficha nueva ya no trae NI
+       * anclas NI el script var episodes (Registro 08:41:52: 106 mil
+       * letras y CERO menciones de episodio). Sin mención alguna no hay
+       * muestra que valga: se censa lo que la ficha SÍ tiene — los
+       * caminos href más comunes y la primera palabra pista — y con ese
+       * censo del Registro se escribe la cura exacta. */
       const mM = /episodio-\d+/i.exec(texto);
       const iM = mM ? mM.index : -1;
-      log('jl diagnóstico: ' + (iM >= 0 ? texto.slice(Math.max(0, iM - 250), iM + 350).replace(/\s+/g, ' ') : 'sin menciones de episodio en el HTML'));
+      if (iM >= 0) {
+        log('jl diagnóstico: ' + texto.slice(Math.max(0, iM - 250), iM + 350).replace(/\s+/g, ' '));
+      } else {
+        const censo = {};
+        const reH = /href\s*=\s*["']?([^"'\s>#]+)/gi;
+        let h;
+        while ((h = reH.exec(texto))) {
+          const c = String(h[1] || '').replace(/^https?:\/\/[^\/]+/i, '');
+          if (!c || c.charAt(0) !== '/') continue;
+          const forma = '/' + (c.split('?')[0].split('/').filter(Boolean).slice(0, 2).join('/') || '…');
+          censo[forma] = (censo[forma] || 0) + 1;
+        }
+        const formas = Object.keys(censo).sort(function (a, b) { return censo[b] - censo[a]; }).slice(0, 8);
+        const engM = /(episode|cap\u00edtulo|data-ep|player)/i.exec(texto);
+        log('jl censo: ' + formas.map(function (f) { return f + '×' + censo[f]; }).join(' ') + (engM ? ' | pista: ' + engM[0] + ' @' + engM.index : ' | sin pistas'));
+      }
     }
     if (!lista.length) {
       throw kino.error('not_found', 'Anime-JL: 0 capítulos', {
@@ -7018,6 +7061,13 @@ async function traerIva(url, opciones) {
   /* El directo falló: se confiesa el porqué y salta la tanda de
    * espejos EN PARALELO — gana el primero que traiga la página buena. */
   log('iva directo falló para ' + url + ': ' + ivaMotivo(r));
+  /* v0.9.14 «El 404 no se releva»: el sitio CONTESTÓ 404 sin cuerpo —
+   * la URL está mal, no bloqueada; los espejos no arreglan un 404 y la
+   * tanda entera quemaba el tope de 20 s de Kino (el sondeo de
+   * capítulos corrió 4 espejos POR capítulo: timeout del Registro
+   * 08:43:29). Un 404 CON cuerpo (el mentiroso de la familia) sigue
+   * derecho al relevo, como siempre. */
+  if (r && !r.ok && r.status === 404 && !r.text) return r;
   const tandas = ivaAlternas(url, o);
   const rts = await Promise.all(tandas.map(async function (par) {
     try {
@@ -9113,10 +9163,12 @@ async function search(query) {
    * viaja con lo que llegó; las tardonas cuentan como fallo honesto
    * (si TODAS quedaron debiendo, el mensaje es el de siempre, no el
    * timeout rojo de Kino). */
-  const campana = campanaReloj(12000);
-  /* v0.9.2 — campana TOTAL también en la búsqueda (13 s, Kino da 15):
-   * aunque una pieza se cuelgue, search responde con lo que llegó. */
-  const campanaTotal = campanaReloj(13000);
+  /* v0.9.14 «Campanas más tempranas»: Kino da 15 s a la búsqueda; la
+   * tanda vieja (12 s + 13 s) dejaba solo 2 s de margen y de noche los
+   * ticitos de sueño llegan tarde (el Registro del 30 nov: 5 timeouts
+   * de búsqueda). 9 s por fuente y 11 s en total. */
+  const campana = campanaReloj(9000);
+  const campanaTotal = campanaReloj(11000);
   const respuestas = fuentes.map(() => null);
   const todo = Promise.all(fuentes.map(async (f, i) => {
     try {
@@ -9217,19 +9269,19 @@ async function home() {
   if (enCasa) { log('home: servida de la despensa de casa (' + enCasa.length + ' filas)'); return enCasa; }
   const fuentes = Object.values(FUENTES);
   const errores = [];
-  /* v0.9.0 «LA CAMPANA PARA TODOS»: a los 12 s suena la campana y cada
-   * fuente responde lo que tenga; las tardonas (otakustv.net con el
+  /* v0.9.0 «LA CAMPANA PARA TODOS»: las tardonas (otakustv.net con el
    * DNS muerto en el teléfono cuelga MÁS del timeoutMs) se omiten con
    * su traza y el home viaja con lo que llegó — Kino le da 20 s al
    * home y una instalación nueva, sin despensa, quedaba «El Inicio de
-   * AniJing no cargó» SIEMPRE. */
-  const campana = campanaReloj(12000);
-  /* v0.9.2 — la campana TOTAL: el home entero corre bajo una segunda
-   * campana (15 s). Si cualquier pieza se colara pese a la campana por
-   * fuente (el «home didn't answer in 20000 ms» de la 0.9.1, apenas
-   * actualizado), el home responde a los 15 s con lo que haya llegado
-   * y Kino jamás ve su watchdog de 20 s: el timeout rojo se acabó. */
-  const campanaTotal = campanaReloj(15000);
+   * AniJing no cargó» SIEMPRE.
+   * v0.9.14 «Campanas más tempranas»: el Registro del 08:41 (0.9.13)
+   * mostró el cuadro completo: campana total a los 15 s (que de noche
+   * suena a los 17-18: los ticitos de sueño llegan tarde) y AUN ASÍ
+   * Kino mató el home a los 20 («home didn't answer in 20000 ms», tres
+   * veces). La respuesta a los 15 s no alcanza: campana por fuente a
+   * los 9 s y total a los 12 s, el home contesta con 8 s de margen. */
+  const campana = campanaReloj(9000);
+  const campanaTotal = campanaReloj(12000);
   let tardonas = 0;
   const rtas = fuentes.map(() => null);
   const todo = Promise.all(fuentes.map(async (f, i) => {
