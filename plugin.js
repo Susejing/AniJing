@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.9';
+const VERSION = '0.9.10';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -1497,6 +1497,8 @@ function jaraRondaReset() {
   jaraGanadoraFija = false;
   jaraRondaEnVuelo = null;
   jaraRondaInicio = 0;
+  jaraFracasos = 0;
+  jaraRondaFracasoHasta = 0;
 }
 
 async function traer(url, opciones) {
@@ -4946,6 +4948,8 @@ let jaraBaseCache = '';
 let jaraGanadoraFija = false;
 let jaraRondaEnVuelo = null;
 let jaraRondaInicio = 0;
+let jaraFracasos = 0;
+let jaraRondaFracasoHasta = 0;
 
 function jaraBaseDe() {
   if (jaraBaseCache) return jaraBaseCache;
@@ -5049,14 +5053,24 @@ async function jaraDescubrirBase() {
   const orden = JARA_BASES.filter(function (b) { return b !== ganadora; });
   orden.unshift(ganadora);
   for (let i = 0; i < orden.length; i++) {
-    const r = await traer(orden[i] + '/', { headers: { Referer: orden[i] + '/' }, timeoutMs: 10000 });
-    if (r.ok && r.text) {
+    /* v0.9.10: la sonda pregunta por /emision con CONTENIDO (tarjetas),
+     * no por la raíz: la raíz de buzz a veces responde 404 sin cuerpo
+     * aunque el sitio vivo sirva de sobra (Registro 23:34: la ronda
+     * rechazaba por la raíz a la ÚNICA base que sirve). */
+    const r = await traer(orden[i] + '/emision', { headers: { Referer: orden[i] + '/' }, timeoutMs: 10000 });
+    if (r.ok && r.text && jaraTarjetas(r.text).length > 0) {
       jaraGanadoraFija = true;
+      jaraFracasos = 0;
       if (orden[i] !== ganadora) { jaraBaseGuardar(orden[i]); log('jara: la base viva es ' + orden[i]); }
+      else { log('jara: la ronda confirma la base ' + orden[i]); }
       return orden[i];
     }
     if (i < orden.length - 1) log('jara: base ' + orden[i] + ' no sirvió (' + motivoDeR(r) + '), pruebo la siguiente');
   }
+  /* v0.9.10: nadie sirvió: un minuto de tregua para que la pantalla
+   * vacía no pague otra ronda entera por cada fila y cada reintento. */
+  jaraRondaFracasoHasta = Date.now() + 60000;
+  log('jara: ninguna base sirvió ahora mismo (' + orden.join(', ') + ')');
   return ganadora;
 }
 
@@ -5065,13 +5079,30 @@ async function jaraTraerRonda(camino, opciones, sirve) {
   const ganadora = jaraBaseDe();
   if (jaraGanadoraFija) {
     const r0 = await traer(ganadora + camino, Object.assign({ headers: { Referer: ganadora + '/' } }, o));
-    if (r0.ok && r0.text && (!sirve || sirve(r0))) return r0;
+    if (r0.ok && r0.text && (!sirve || sirve(r0))) { jaraFracasos = 0; return r0; }
     if (r0.status === 0) {
       /* muerta de verdad (DNS/red/timeout): se reabre la ronda. Un 404
-       * o una página sin tarjetas NO reabren: el dominio vive, solo
-       * cambió la página, y re-sondear sería otra lluvia sobre el tope. */
+       * CON cuerpo o una página sin tarjetas NO reabren: el dominio
+       * vive, solo cambió la página (el «404 mentiroso»), y re-sondear
+       * sería otra lluvia sobre el tope. */
       log('jara: la base viva ' + ganadora + ' dejó de servir (' + motivoDeR(r0) + '), vuelvo a la ronda');
       jaraGanadoraFija = false;
+    } else if (!r0.ok && !r0.text && r0.status >= 400) {
+      /* v0.9.10: la base enojada: 404/403 SIN cuerpo tres veces seguidas
+       * = el sitio le cerró la puerta a esta base (Registro 23:34, buzz
+       * contestó 404 vacío a TODO) — la ronda se reabre y prueba con
+       * contenido: otra base o la misma recuperada. Un 404 suelto no
+       * reabre nada. */
+      jaraFracasos++;
+      if (jaraFracasos >= 3) {
+        log('jara: la base viva ' + ganadora + ' acumula ' + jaraFracasos + ' respuestas vacías (' + motivoDeR(r0) + '), vuelvo a la ronda');
+        jaraGanadoraFija = false;
+        jaraFracasos = 0;
+      } else if (jaraGanadoraFija) {
+        return r0;
+      }
+      /* si la ronda ya se reabrió, esta fila cae al rearme de abajo y
+       * viaja con la base que gane (no muere con el 404 de la vieja). */
     } else {
       return r0;
     }
@@ -5081,6 +5112,12 @@ async function jaraTraerRonda(camino, opciones, sirve) {
    * otra. Las rondas vivas siempre asientan: cada sonda viaja con
    * timeoutMs propio. */
   if (jaraRondaEnVuelo && Date.now() - jaraRondaInicio > 30000) jaraRondaEnVuelo = null;
+  if (!jaraRondaEnVuelo && Date.now() < jaraRondaFracasoHasta) {
+    /* v0.9.10: tregua de la ronda fracasada: no re-sondear, ir a la
+     * ganadora tal cual (la pantalla queda vacía más rápido y el tope
+     * no paga la misma ronda muerta en cada fila). */
+    return await traer(jaraBaseDe() + camino, Object.assign({ headers: { Referer: jaraBaseDe() + '/' } }, o));
+  }
   if (!jaraRondaEnVuelo) {
     jaraRondaInicio = Date.now();
     jaraRondaEnVuelo = jaraDescubrirBase().finally(function () { jaraRondaEnVuelo = null; });
