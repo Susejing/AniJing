@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.14';
+const VERSION = '0.9.15';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -5005,6 +5005,13 @@ function jaraTituloDeSlug(slug) {
   return s.replace(/-/g, ' ').trim();
 }
 
+/* v0.9.15: memoria de alias que AniList dejó debiendo CON errores en el
+ * cuerpo (404 de ejecución: la web de AniList ya contesta 404 cuando un
+ * alias no encuentra la serie, y el data trae los demás). A la segunda
+ * falla del mismo slug se cachea «-» para no quemar las 30 consultas
+ * por minuto que AniList sirve hoy (antes eran 90). */
+const ajPintorAliasFallos = {};
+
 async function jaraPintarAniList(filas) {
   if (Date.now() < topePausaHasta) return;
   let consultas = 0;
@@ -5031,6 +5038,7 @@ async function jaraPintarAniList(filas) {
       return 'a' + i + ': Media(search:"' + titulo + '", type: ANIME) { coverImage { extraLarge large } }';
     }).join(' ');
     let datos = null;
+    let limpia = false;
     try {
       /* v0.9.11: cuerpoSiempre — si AniList contesta 400/403/429 con su
        * JSON de errores, traer descartaba el cuerpo y el pintor quedaba
@@ -5042,7 +5050,20 @@ async function jaraPintarAniList(filas) {
       consultas++;
       let parsed = null;
       try { parsed = JSON.parse(r.text || '{}'); } catch (eJ) { parsed = null; }
-      if (r.ok && parsed && parsed.data) datos = parsed.data;
+      /* v0.9.15 «LA COSECHA CON ERRORES»: el Registro del 09:16 (0.9.14)
+       * sentenció el misterio: AniList SÍ recibe nuestro POST (el error
+       * trae locations apuntando dentro de la consulta, no la pista
+       * «Use POST» de un GET rechazado), pero su API degradada contesta
+       * HTTP 404 cuando ALGÚN alias no encuentra la serie, con el data
+       * de los alias que SÍ encontraron adentro (clientes de referencia
+       * documentan exactamente esa forma: status 404 + data con Media
+       * null). Antes solo cosechábamos con r.ok: tirábamos las
+       * cubiertas buenas por culpa de las malas. Ahora el data se
+       * cosecha SIEMPRE que exista; el fallo se loguea solo si NO vino
+       * data alguno. */
+      const limpiaRta = !!(r.ok && parsed && parsed.data && !(parsed.errors && parsed.errors.length));
+      limpia = limpiaRta;
+      if (parsed && parsed.data) datos = parsed.data;
       else {
         fallos++;
         if (fallos === 1) {
@@ -5059,8 +5080,24 @@ async function jaraPintarAniList(filas) {
     for (let i = 0; i < lote.length; i++) {
       const nodo = datos ? datos['a' + i] : null;
       const url = nodo && nodo.coverImage ? (nodo.coverImage.extraLarge || nodo.coverImage.large) : '';
-      if (datos) { try { kino.storage.set('ajJaraKitsu2:' + lote[i].slug, url || '-'); } catch (eS) {} }
-      if (url) { lote[i].it.poster = url; cubiertas++; }
+      if (datos) {
+        if (url) {
+          try { kino.storage.set('ajJaraKitsu2:' + lote[i].slug, url); } catch (eS) {}
+          lote[i].it.poster = url;
+          cubiertas++;
+        } else if (limpia) {
+          /* miss de verdad: 200 sin errores y AniList no conoce el título. */
+          try { kino.storage.set('ajJaraKitsu2:' + lote[i].slug, '-'); } catch (eS) {}
+        } else {
+          /* la respuesta vino con errores (404/429 de ejecución): el alias
+           * queda debiendo UNA vez; a la segunda se cachea «-» para no
+           * quemar el tope degradado de 30 consultas por minuto. */
+          ajPintorAliasFallos[lote[i].slug] = (ajPintorAliasFallos[lote[i].slug] || 0) + 1;
+          if (ajPintorAliasFallos[lote[i].slug] >= 2) {
+            try { kino.storage.set('ajJaraKitsu2:' + lote[i].slug, '-'); } catch (eS) {}
+          }
+        }
+      }
     }
   }
   if (consultas) log('jara pintor: ' + consultas + ' consultas a AniList, ' + cubiertas + ' cubiertas puestas' + (fallos ? ', ' + fallos + ' fallidas' : ''));
@@ -5892,15 +5929,33 @@ registrarFuente({
         const censo = {};
         const reH = /href\s*=\s*["']?([^"'\s>#]+)/gi;
         let h;
+        const animes = [];
+        const jl2s = [];
         while ((h = reH.exec(texto))) {
           const c = String(h[1] || '').replace(/^https?:\/\/[^\/]+/i, '');
           if (!c || c.charAt(0) !== '/') continue;
+          if (/^\/anime\//i.test(c) && animes.length < 3) animes.push(c.slice(0, 100));
+          if (/animejl2/i.test(c) && jl2s.length < 3) jl2s.push(c.slice(0, 100));
           const forma = '/' + (c.split('?')[0].split('/').filter(Boolean).slice(0, 2).join('/') || '…');
           censo[forma] = (censo[forma] || 0) + 1;
         }
         const formas = Object.keys(censo).sort(function (a, b) { return censo[b] - censo[a]; }).slice(0, 8);
         const engM = /(episode|cap\u00edtulo|data-ep|player)/i.exec(texto);
         log('jl censo: ' + formas.map(function (f) { return f + '×' + censo[f]; }).join(' ') + (engM ? ' | pista: ' + engM[0] + ' @' + engM.index : ' | sin pistas'));
+        /* v0.9.15 «RADIOGRAFÍA V2»: el censo de la 0.9.14 dio las pistas
+         * (/animejl2×5, /animeflv/css, la palabra «Episode» en el char
+         * 78890) pero no el punto exacto. Ahora se publica el contexto
+         * de la pista (300 letras alrededor, que delatan el script o el
+         * JSON donde viven los episodios), los hrefs COMPLETOS bajo
+         * /anime/<id> y /animejl2/ y los scripts .js de la página. */
+        if (engM) {
+          log('jl censo v2 pista: …' + texto.slice(Math.max(0, engM.index - 150), engM.index + 250).replace(/\s+/g, ' ').trim().slice(0, 380) + '…');
+        }
+        const jsRe = /src\s*=\s*["']([^"'\s>]+\.js[^"'\s>]*)/gi;
+        const jss = [];
+        let j;
+        while ((j = jsRe.exec(texto)) && jss.length < 4) jss.push(String(j[1]).slice(0, 90));
+        log('jl censo v2 enlaces: ' + (animes.length ? '/anime/ ' + animes.join(' § ') + ' | ' : '') + (jl2s.length ? 'jl2 ' + jl2s.join(' § ') + ' | ' : '') + (jss.length ? 'js ' + jss.join(' § ') : 'sin js'));
       }
     }
     if (!lista.length) {
@@ -9166,19 +9221,30 @@ async function search(query) {
   /* v0.9.14 «Campanas más tempranas»: Kino da 15 s a la búsqueda; la
    * tanda vieja (12 s + 13 s) dejaba solo 2 s de margen y de noche los
    * ticitos de sueño llegan tarde (el Registro del 30 nov: 5 timeouts
-   * de búsqueda). 9 s por fuente y 11 s en total. */
-  const campana = campanaReloj(9000);
-  const campanaTotal = campanaReloj(11000);
+   * de búsqueda). 9 s por fuente y 11 s en total.
+   * v0.9.15: Kino solo le da 15 s a la búsqueda y el rezago de ~8 s
+   * entre respuesta y entrega (medido en el home, Registro 09:16)
+   * también aplica aquí: 4 s por fuente y 6 s en total, la respuesta
+   * llega a los ~14 s con el rezago. Resultados más flacos de noche,
+   * pero NUNCA el mensaje rojo de timeout. */
+  const campana = campanaReloj(4000);
+  const campanaTotal = campanaReloj(6000);
   const respuestas = fuentes.map(() => null);
   const todo = Promise.all(fuentes.map(async (f, i) => {
     try {
       /* v0.6.76: no todas las fuentes traen buscador propio (sdh no) —
        * llamarlo a ciegas era un «not a function» en cada búsqueda. */
       if (typeof f.buscar !== 'function') { respuestas[i] = { items: [], fallo: false }; return; }
+      /* v0.9.15: catch colgado desde el inicio, como en el home: la
+       * búsqueda que la campana abandona no deja rechazo huérfano. */
+      const oficio = f.buscar(q || (query && query.originalTitle), query).catch((eB) => {
+        log('buscar falló en ' + f.id, (eB && eB.message) || String(eB));
+        return null;
+      });
       let taras = false;
       const items = campana
-        ? await Promise.race([f.buscar(q || (query && query.originalTitle), query), campana.then(() => { taras = true; return null; })])
-        : await f.buscar(q || (query && query.originalTitle), query);
+        ? await Promise.race([oficio, campana.then(() => { taras = true; return null; })])
+        : await oficio;
       if (taras) { log('búsqueda con reloj: ' + f.id + ' no llegó (lenta)'); respuestas[i] = { items: [], fallo: true, error: null }; return; }
       respuestas[i] = { items: items, fallo: false };
     } catch (e) {
@@ -9187,7 +9253,7 @@ async function search(query) {
     }
   }));
   if (campanaTotal) {
-    const tardeS = await Promise.race([todo, campanaTotal.then(() => { log('búsqueda: campana total a los 13 s (algo siguió colgado)'); return 'tarde'; })]);
+    const tardeS = await Promise.race([todo, campanaTotal.then(() => { log('búsqueda: campana total a los 6 s (algo siguió colgado)'); return 'tarde'; })]);
     if (tardeS === 'tarde') {
       for (let i = 0; i < respuestas.length; i++) {
         if (!respuestas[i]) respuestas[i] = { items: [], fallo: true, error: null };
@@ -9279,17 +9345,36 @@ async function home() {
    * suena a los 17-18: los ticitos de sueño llegan tarde) y AUN ASÍ
    * Kino mató el home a los 20 («home didn't answer in 20000 ms», tres
    * veces). La respuesta a los 15 s no alcanza: campana por fuente a
-   * los 9 s y total a los 12 s, el home contesta con 8 s de margen. */
-  const campana = campanaReloj(9000);
-  const campanaTotal = campanaReloj(12000);
+   * los 9 s y total a los 12 s, el home contesta con 8 s de margen.
+   * v0.9.15 «EL REZAGO DE 8 S»: el Registro del 09:16 (0.9.14) midió
+   * la verdad completa: la campana de 9 s sonó a los 10 s REALES (los
+   * ticitos de sueño son puntuales) y la de 12 s a los 12 s REALES,
+   * o sea que el home RESOLVIÓ a los 12 s… y Kino lo mató a los 20
+   * igual («timeout» a las 09:16:46 y 09:20:42, SIEMPRE ~8 s después
+   * de nuestra respuesta). Entre que el home resuelve y que Kino lo
+   * recibe hay un rezago de ~8 s (la ráfaga de 14 portadas en paralelo
+   * sigue chupando el teléfono). Cura: campana por fuente a los 6 s y
+   * total a los 8 s: la respuesta sale a los ~8 s reales y con el
+   * rezago llega a los ~16 s, 4 s antes de la guillotina. Las fuentes
+   * que pierden la campana quedan en la despensa de casa para la
+   * próxima apertura (vida corta), que sirve al instante. */
+  const campana = campanaReloj(6000);
+  const campanaTotal = campanaReloj(8000);
   let tardonas = 0;
   const rtas = fuentes.map(() => null);
   const todo = Promise.all(fuentes.map(async (f, i) => {
+    /* v0.9.15: mismo colgadero de catch que en «todas»: la portada que
+     * la campana abandona NO queda con su rechazo huérfano. */
+    const oficio = f.portada(true).catch((eP) => {
+      log('portada falló en ' + f.id, (eP && eP.message) || String(eP));
+      errores.push(eP);
+      return null;
+    });
     try {
       let taras = false;
       const rta = campana
-        ? await Promise.race([f.portada(true), campana.then(() => { taras = true; return null; })])
-        : await f.portada(true);
+        ? await Promise.race([oficio, campana.then(() => { taras = true; return null; })])
+        : await oficio;
       if (taras) { tardonas++; log('home con reloj: ' + f.id + ' no llegó (lenta)'); return; }
       rtas[i] = rta;
     } catch (e) {
@@ -9298,7 +9383,7 @@ async function home() {
     }
   }));
   if (campanaTotal) {
-    const tarde = await Promise.race([todo, campanaTotal.then(() => { log('home: campana total a los 15 s (algo siguió colgado)'); return 'tarde'; })]);
+    const tarde = await Promise.race([todo, campanaTotal.then(() => { log('home: campana total a los 8 s (algo siguió colgado)'); return 'tarde'; })]);
     if (tarde === 'tarde') tardonas += rtas.filter((r) => r === null).length;
   } else {
     await todo;
@@ -9822,11 +9907,19 @@ async function cargarPantalla(fuente, saltarCache) {
      * esperar a todas, INTACTO (la campana nunca suena). */
     const campana = campanaReloj(10000);
     const oficios = await Promise.all(fuentes.map(async (f) => {
+      /* v0.9.15: el rechazo de una portada que la campana abandonó no
+       * queda huérfano: se le cuelga el catch desde el inicio (el banco
+       * lo sentenció: BeatZ rechazó tras el corte y el rechazo suelto
+       * tumbó la llamada entera). */
+      const oficio = f.portada(true).catch(function (eP) {
+        log('portada de ' + f.id + ' falló', (eP && eP.message) || String(eP));
+        return null;
+      });
       try {
         let taras = false;
         let rta;
-        if (campana) rta = await Promise.race([f.portada(true), campana.then(() => { taras = true; return null; })]);
-        else rta = await f.portada(true);
+        if (campana) rta = await Promise.race([oficio, campana.then(() => { taras = true; return null; })]);
+        else rta = await oficio;
         return { filas: Array.isArray(rta) ? rta : null, taras: taras };
       } catch (e) {
         log('portada de ' + f.id + ' falló', (e && e.message) || String(e));
