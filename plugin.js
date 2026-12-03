@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.17';
+const VERSION = '0.9.18';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -6119,6 +6119,43 @@ registrarFuente({
           log('jl hentaijl: JSON objeto con claves ' + String(Object.keys(jH)).slice(0, 180));
         }
       }
+      /* v0.9.18 «LAS PUERTAS FINALES DE JL»: la sonda de la 0.9.17
+       * sentenció que /api/episodes SIN parámetros solo devuelve las 8
+       * últimas novedades del sitio hermano (0 casaban con nuestra
+       * serie) y el censo v4 dio la receta completa del enlace:
+       * /hentai/<post.id>/<post.url>/<episodio-N>. Quedan tres puertas
+       * por tantear: el endpoint CON id, el rastro /animejl2 (5
+       * menciones en la ficha, camino aún no visitado) y la ficha
+       * hermana en el dominio hentai. */
+      let rH2 = null;
+      try { rH2 = await traer('https://hentaijl.com/api/episodes?id=' + idNum, { timeoutMs: 8000, cuerpoSiempre: true, headers: { Referer: BASE_JL + '/anime/' + slug + '/' } }); } catch (eH2) { rH2 = null; }
+      log('jl puerta id: status ' + (rH2 ? rH2.status : 0) + (rH2 && rH2.text ? ', dice: ' + String(rH2.text).replace(/\s+/g, ' ').trim().slice(0, 180) : ', sin cuerpo'));
+      if (rH2 && rH2.ok && rH2.text) {
+        let jH2 = null; try { jH2 = JSON.parse(rH2.text); } catch (eJ6) { jH2 = null; }
+        if (Array.isArray(jH2)) {
+          const sS2 = String(slug.split('/').pop() || '');
+          const enH2 = jH2.filter(v => v && v.post && (String(v.post.id) === idNum || (v.post.url && String(v.post.url).indexOf(sS2) >= 0)));
+          log('jl puerta id: ' + jH2.length + ' entradas, ' + enH2.length + ' casan con «' + slug + '»' + (enH2.length ? '; muestra: ' + String(JSON.stringify(enH2[0])).replace(/\s+/g, ' ').slice(0, 240) : ''));
+        }
+      }
+      const a5M = /animejl2[^"'\s>]*/i.exec(texto);
+      if (a5M) log('jl censo v5 animejl2: …' + texto.slice(Math.max(0, a5M.index - 250), a5M.index + 350).replace(/\s+/g, ' ').trim().slice(0, 550) + '…');
+      let rA5 = null;
+      try { rA5 = await traer(BASE_JL + '/animejl2/' + slug + '/', { timeoutMs: 8000, cuerpoSiempre: true }); } catch (eA5) { rA5 = null; }
+      if (rA5 && rA5.ok && rA5.text) {
+        const epM5 = /episodio-\d+/i.exec(rA5.text);
+        log('jl animejl2: status ' + rA5.status + ', letras ' + rA5.text.length + (epM5 ? ', pista: …' + rA5.text.slice(Math.max(0, epM5.index - 160), epM5.index + 240).replace(/\s+/g, ' ').trim().slice(0, 380) + '…' : ', sin menciones de episodio; dice: ' + String(rA5.text).replace(/\s+/g, ' ').trim().slice(0, 140)));
+      } else {
+        log('jl animejl2: status ' + (rA5 ? rA5.status : 0) + (rA5 && rA5.text ? ', dice: ' + String(rA5.text).replace(/\s+/g, ' ').trim().slice(0, 140) : ', sin cuerpo'));
+      }
+      let rH3 = null;
+      try { rH3 = await traer('https://hentaijl.com/hentai/' + slug + '/', { timeoutMs: 8000, cuerpoSiempre: true, headers: { Referer: BASE_JL + '/anime/' + slug + '/' } }); } catch (eH3) { rH3 = null; }
+      if (rH3 && rH3.ok && rH3.text) {
+        const epM6 = /episodio-\d+/i.exec(rH3.text);
+        log('jl hermana: status ' + rH3.status + ', letras ' + rH3.text.length + (epM6 ? ', pista: …' + rH3.text.slice(Math.max(0, epM6.index - 160), epM6.index + 240).replace(/\s+/g, ' ').trim().slice(0, 380) + '…' : ', sin menciones de episodio; dice: ' + String(rH3.text).replace(/\s+/g, ' ').trim().slice(0, 140)));
+      } else {
+        log('jl hermana: status ' + (rH3 ? rH3.status : 0) + (rH3 && rH3.text ? ', dice: ' + String(rH3.text).replace(/\s+/g, ' ').trim().slice(0, 140) : ', sin cuerpo'));
+      }
     }
     if (!lista.length) {
       throw kino.error('not_found', 'Anime-JL: 0 capítulos', {
@@ -8834,7 +8871,7 @@ registrarFuente({
 const BASE_BTZ = 'https://www.beatz-anime.net';
 const BTZ_API = 'https://bz.beatz-anime.net';
 const BTZ_RAIZ = 'BeatZ-Anime/Anime';
-const BTZ_SERIES = { t: 0, lista: null };
+const BTZ_SERIES = { t: 0, lista: null, fallo: 0 };
 const BTZ_EPS = {};
 const BTZ_FICHA = {};
 
@@ -8900,16 +8937,28 @@ async function btzListar(ruta, pagina) {
  * (cache 10 minutos; con ~200 carpetas caben en 1-2 páginas). */
 async function btzSeries() {
   if (BTZ_SERIES.lista && Date.now() - BTZ_SERIES.t < 10 * 60 * 1000) return BTZ_SERIES.lista;
-  const out = [];
-  for (let p = 1; p <= 4; p++) {
-    const data = await btzListar(BTZ_RAIZ, p);
-    for (const x of data) {
-      const n = x && x.is_dir ? String(x.name || '').trim() : '';
-      if (n && out.indexOf(n) === -1) out.push(n);
+  /* v0.9.18 «La cuarentena del almacén»: cuando el almacén de BeatZ
+   * no responde (status 0, el Registro 22:55 lo mostró en CADA home),
+   * cada intento cuesta peticiones y segundos del tope de 60. Si el
+   * padrón acaba de fallar, 5 minutos sin reintentarlo: la fila de
+   * letras se omite rápido y el home viaja más desahogado. */
+  if (BTZ_SERIES.fallo && Date.now() - BTZ_SERIES.fallo < 5 * 60 * 1000) throw new Error('btz en cuarentena (el almacén no respondió hace poco)');
+  let out = [];
+  try {
+    for (let p = 1; p <= 4; p++) {
+      const data = await btzListar(BTZ_RAIZ, p);
+      for (const x of data) {
+        const n = x && x.is_dir ? String(x.name || '').trim() : '';
+        if (n && out.indexOf(n) === -1) out.push(n);
+      }
+      if (data.length < 200) break;
     }
-    if (data.length < 200) break;
+  } catch (eQ) {
+    BTZ_SERIES.fallo = Date.now();
+    throw eQ;
   }
   BTZ_SERIES.t = Date.now();
+  BTZ_SERIES.fallo = 0;
   BTZ_SERIES.lista = out;
   return out;
 }
@@ -9516,7 +9565,26 @@ function casaGuarda(filas, vida) {
   } catch (eC2) {}
 }
 
+/* v0.9.18 «UN SOLO COCINERO»: el Registro de las 22:55 (0.9.17) mostró
+ * el cuadro completo: Kino abrió DOS homes a la MISMA hora (cada línea
+ * del log salió por partida doble), los dos juntos reventaron el tope
+ * de 60 peticiones (2 pausas) y el pintor recibió 429 de AniList: los
+ * DOS rojos «home didn't answer in 20000 ms» de las 22:55:15. Con UN
+ * solo home (22:40, 0.9.16) el Inicio SOBREVIVIÓ. Ahora el segundo
+ * home se cuelga del primero: UNA ronda, UN pintor, UN tope. */
+let casaEnVuelo = null;
 async function home() {
+  if (casaEnVuelo) {
+    log('home: ya hay un home cocinando, me cuelgo de él');
+    return casaEnVuelo;
+  }
+  const p = homeUnaVez();
+  casaEnVuelo = p;
+  const liberar = () => { if (casaEnVuelo === p) casaEnVuelo = null; };
+  p.then(liberar, liberar);
+  return p;
+}
+async function homeUnaVez() {
   const enCasa = casaDe();
   if (enCasa) { log('home: servida de la despensa de casa (' + enCasa.length + ' filas)'); return enCasa; }
   const fuentes = Object.values(FUENTES);
