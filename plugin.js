@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.16';
+const VERSION = '0.9.17';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -6096,6 +6096,29 @@ registrarFuente({
       if (lM) log('jl censo v3 lista: …' + texto.slice(lM.index, lM.index + 420).replace(/\s+/g, ' ').trim().slice(0, 400) + '…');
       const aM = /(\/api\/[a-z0-9\/_-]+|XMLHttpRequest)/i.exec(texto);
       if (aM) log('jl censo v3 api: …' + texto.slice(Math.max(0, aM.index - 120), aM.index + 220).replace(/\s+/g, ' ').trim().slice(0, 320) + '…');
+      /* v0.9.17 «CENSO V4 + SONDEO DE HENTAIJL»: la v3 del teléfono
+       * (22:41) delató el corazón de la ficha nueva: su script propio
+       * hace $.getJSON("https://hentaijl.com/api/episodes", …) contra
+       * el DOMINIO HERMANO. Se publica una rebanada LARGA alrededor de
+       * esa llamada (los parámetros y el cuerpo de $.each: cómo filtra
+       * y qué href construye) y se SONDEA el endpoint directo (status,
+       * cabeza del JSON, entradas que casen con nuestra serie). */
+      const hM = /api\/episodes/.exec(texto);
+      if (hM) log('jl censo v4 llamada: …' + texto.slice(Math.max(0, hM.index - 500), hM.index + 500).replace(/\s+/g, ' ').trim().slice(0, 900) + '…');
+      let rH = null;
+      try { rH = await traer('https://hentaijl.com/api/episodes', { timeoutMs: 8000, cuerpoSiempre: true, headers: { Referer: BASE_JL + '/anime/' + slug + '/' } }); } catch (eH) { rH = null; }
+      log('jl hentaijl: status ' + (rH ? rH.status : 0) + (rH && rH.text ? ', dice: ' + String(rH.text).replace(/\s+/g, ' ').trim().slice(0, 240) : ', sin cuerpo'));
+      if (rH && rH.ok && rH.text) {
+        let jH = null; try { jH = JSON.parse(rH.text); } catch (eJ5) { jH = null; }
+        if (Array.isArray(jH)) {
+          log('jl hentaijl: JSON con ' + jH.length + ' entradas; entrada 0: ' + String(JSON.stringify(jH[0])).replace(/\s+/g, ' ').slice(0, 260));
+          const sSlug = String(slug.split('/').pop() || '');
+          const enH = jH.filter(v => v && v.post && (String(v.post.id) === idNum || (v.post.url && String(v.post.url).indexOf(sSlug) >= 0)));
+          log('jl hentaijl: ' + enH.length + ' entradas casan con «' + slug + '»' + (enH.length ? '; muestra: ' + String(JSON.stringify(enH[0])).replace(/\s+/g, ' ').slice(0, 260) : ''));
+        } else if (jH && typeof jH === 'object') {
+          log('jl hentaijl: JSON objeto con claves ' + String(Object.keys(jH)).slice(0, 180));
+        }
+      }
     }
     if (!lista.length) {
       throw kino.error('not_found', 'Anime-JL: 0 capítulos', {
@@ -9351,6 +9374,20 @@ async function search(query) {
   const q = query && typeof query.q === 'string' ? query.q.trim() : '';
   if (!q && !(query && (query.originalTitle || (query.altTitles || []).length))) return [];
   const fuentes = Object.values(FUENTES);
+  /* v0.9.17 «La despensa de búsqueda»: la misma query repetida en
+   * 5 minutos sale de la despensa sin pedirle nada a los sitios
+   * (nuestra primera ida cachea su resultado ANTES del return, así
+   * el reintentar del usuario sale al instante aunque la primera
+   * respuesta se pierda en el rezago). */
+  const llaveBus = 'ajBusqueda:' + VERSION + ':' + q.toLowerCase().replace(/\s+/g, ' ');
+  try {
+    const gb = kino.storage.get(llaveBus);
+    const gItems = gb && Array.isArray(gb.filas) ? gb.filas.filter(it => it && typeof it.ref === 'string') : null;
+    if (gb && gb.t && gItems && gItems.length && Date.now() - gb.t < 5 * 60 * 1000) {
+      log('búsqueda «' + q + '»: servida de la despensa (' + gItems.length + ' items)');
+      return gItems.slice(0, MAX_ITEMS);
+    }
+  } catch (eB0) {}
   /* v0.9.0 «LA CAMPANA PARA TODOS»: Kino le da 15 s a la búsqueda y
    * otakustv.net con el DNS muerto cuelga MÁS (su buscar recorre 4
    * páginas del directorio): a los 12 s la campana corta y la búsqueda
@@ -9361,13 +9398,16 @@ async function search(query) {
    * tanda vieja (12 s + 13 s) dejaba solo 2 s de margen y de noche los
    * ticitos de sueño llegan tarde (el Registro del 30 nov: 5 timeouts
    * de búsqueda). 9 s por fuente y 11 s en total.
-   * v0.9.15: Kino solo le da 15 s a la búsqueda y el rezago de ~8 s
-   * entre respuesta y entrega (medido en el home, Registro 09:16)
-   * también aplica aquí: 4 s por fuente y 6 s en total, la respuesta
-   * llega a los ~14 s con el rezago. Resultados más flacos de noche,
-   * pero NUNCA el mensaje rojo de timeout. */
-  const campana = campanaReloj(4000);
-  const campanaTotal = campanaReloj(6000);
+   * v0.9.17: 4 s por fuente dejó la búsqueda VACÍA (Registro 15:00 y
+   * 19:40: las NUEVE fuentes «no llegó (lenta)» — ninguna busqueda
+   * fría responde en 4 s) y aun así murió 2 veces ante los 15 s de
+   * Kino. Volvemos a 6 s por fuente y 8 s en total (igual que el
+   * home, que SOBREVIVIÓ una apertura fría a las 22:40) y añadimos
+   * la DESPENSA DE BÚSQUEDA: nuestra búsqueda cachea su resultado
+   * por query ANTES del return, así el reintentar del usuario sale
+   * al instante de la despensa aunque la primera ida se pierda. */
+  const campana = campanaReloj(6000);
+  const campanaTotal = campanaReloj(8000);
   const respuestas = fuentes.map(() => null);
   const todo = Promise.all(fuentes.map(async (f, i) => {
     try {
@@ -9419,7 +9459,14 @@ async function search(query) {
       userMessage: 'Ninguna fuente de anime respondió la búsqueda.'
     });
   }
-  return salida.slice(0, MAX_ITEMS);
+  /* v0.9.17: cacheamos AUNQUE Kino no llegue a entregar: el
+   * reintentar sale de la despensa al instante. */
+  const salidaFinal = salida.slice(0, MAX_ITEMS);
+  try {
+    const pb = JSON.stringify(salidaFinal);
+    if (pb && pb.length <= 48000 && salidaFinal.length) kino.storage.set(llaveBus, { t: Date.now(), filas: salidaFinal });
+  } catch (eB1) {}
+  return salidaFinal;
 }
 
 /* v0.6.93 «La despensa de casa»: el Inicio de Kino se abre a cada rato
