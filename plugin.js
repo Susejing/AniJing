@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.18';
+const VERSION = '0.9.19';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -5502,7 +5502,27 @@ registrarFuente({
        * Registro 23:10: desnuda 403) — las cubiertas de AniList viajan
        * en su lugar, con caché eterna. La sonda del vitral se retira:
        * su veredicto ya está en los Registros. */
-      try { await jaraPintarAniList(filas); } catch (ePk) {}
+      /* v0.9.19 «EL PINTOR EN SU SITIO»: en el home y en «todas»
+       * (portada(true)) el pintor SOLO aplica el caché eterno (CERO
+       * peticiones a AniList); las consultas quedan para la pantalla
+       * «jara» (portada() a secas), que tiene su propio presupuesto.
+       * El Registro 23:06 (0.9.18) enseñó al pintor comiéndose el tope
+       * de 60 DENTRO del home (pausa a las 23:06:35, «AniJing en
+       * pausa») y al Inicio muriendo por ~1 s ante los 20 de Kino. */
+      if (solo) {
+        try {
+          for (const fila of filas) {
+            for (const it of (fila.items || [])) {
+              const slugC = String((it && it.ref) || '').slice(5);
+              if (!slugC) continue;
+              const guardadoC = kino.storage.get('ajJaraKitsu2:' + slugC);
+              if (guardadoC && guardadoC !== '-') it.poster = String(guardadoC);
+            }
+          }
+        } catch (ePC) {}
+      } else {
+        try { await jaraPintarAniList(filas); } catch (ePk) {}
+      }
       try {
         const hosts = {};
         for (const fila of filas) for (const it of (fila.items || [])) {
@@ -9613,7 +9633,11 @@ async function homeUnaVez() {
    * que pierden la campana quedan en la despensa de casa para la
    * próxima apertura (vida corta), que sirve al instante. */
   const campana = campanaReloj(6000);
-  const campanaTotal = campanaReloj(8000);
+  /* v0.9.19: total a los 7 s (era 8): el Registro 23:06 mostró el home
+   * único muriendo por ~1-2 s ante los 20 de Kino; cada segundo que
+   * sobra antes del rezago cuenta. Las fuentes que pierden la campana
+   * llenan la despensa para la próxima apertura. */
+  const campanaTotal = campanaReloj(7000);
   let tardonas = 0;
   const rtas = fuentes.map(() => null);
   const todo = Promise.all(fuentes.map(async (f, i) => {
@@ -9637,7 +9661,7 @@ async function homeUnaVez() {
     }
   }));
   if (campanaTotal) {
-    const tarde = await Promise.race([todo, campanaTotal.then(() => { log('home: campana total a los 8 s (algo siguió colgado)'); return 'tarde'; })]);
+    const tarde = await Promise.race([todo, campanaTotal.then(() => { log('home: campana total a los 7 s (algo siguió colgado)'); return 'tarde'; })]);
     if (tarde === 'tarde') tardonas += rtas.filter((r) => r === null).length;
   } else {
     await todo;
