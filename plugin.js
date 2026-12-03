@@ -1352,7 +1352,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.15';
+const VERSION = '0.9.16';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -5012,6 +5012,17 @@ function jaraTituloDeSlug(slug) {
  * por minuto que AniList sirve hoy (antes eran 90). */
 const ajPintorAliasFallos = {};
 
+/* v0.9.16: cuando la sonda de la forma Page (Page(perPage:1) { media(...) })
+ * rinde una cubierta, el pintor abandona la tanda de alias (que el
+ * Registro del 09:52 mostró rindiendo CERO siempre) y pasa a preguntar
+ * un título por consulta. La memoria vive solo mientras el plugin está
+ * cargado: un reinicio vuelve a sondear la tanda primero. */
+let ajPintorFormaPage = false;
+
+/* v0.9.16: el aviso «la tanda preguntó: …» sale UNA vez por carga del
+ * plugin (no por armado): basta una muestra para sentenciar la forma. */
+let ajPintorLogueoTanda = false;
+
 async function jaraPintarAniList(filas) {
   if (Date.now() < topePausaHasta) return;
   let consultas = 0;
@@ -5032,6 +5043,37 @@ async function jaraPintarAniList(filas) {
     }
     if (!pendientes.length) continue;
     if (consultas >= 3) continue;
+    /* v0.9.16: la forma Page adoptada: un título por consulta, hasta 3
+     * por armado (AniList sirve ~30 consultas/minuto degradadas). */
+    if (ajPintorFormaPage) {
+      const loteP = pendientes.slice(0, 3);
+      for (let i = 0; i < loteP.length && consultas < 3; i++) {
+        const p = loteP[i];
+        const titulo = jaraTituloDeSlug(p.slug).replace(/["\\]/g, ' ').trim() || p.slug.replace(/-/g, ' ');
+        try {
+          const rQ = await traer('https://graphql.anilist.co', { json: { query: 'query { Page(perPage:1) { media(search:"' + titulo + '", type: ANIME, sort: SEARCH_MATCH) { coverImage { extraLarge large } } } }' }, timeoutMs: 10000, cuerpoSiempre: true });
+          consultas++;
+          let pQ = null;
+          try { pQ = JSON.parse(rQ.text || '{}'); } catch (eQ) { pQ = null; }
+          const nodoQ = pQ && pQ.data && pQ.data.Page && pQ.data.Page.media && pQ.data.Page.media[0];
+          const urlQ = nodoQ && nodoQ.coverImage ? (nodoQ.coverImage.extraLarge || nodoQ.coverImage.large) : '';
+          const limpiaQ = !!(rQ.ok && pQ && pQ.data && !(pQ.errors && pQ.errors.length));
+          if (urlQ) {
+            try { kino.storage.set('ajJaraKitsu2:' + p.slug, urlQ); } catch (eS3) {}
+            p.it.poster = urlQ;
+            cubiertas++;
+          } else if (limpiaQ) {
+            try { kino.storage.set('ajJaraKitsu2:' + p.slug, '-'); } catch (eS4) {}
+          } else {
+            ajPintorAliasFallos[p.slug] = (ajPintorAliasFallos[p.slug] || 0) + 1;
+            if (ajPintorAliasFallos[p.slug] >= 2) {
+              try { kino.storage.set('ajJaraKitsu2:' + p.slug, '-'); } catch (eS5) {}
+            }
+          }
+        } catch (eQ2) { fallos++; break; }
+      }
+      continue;
+    }
     const lote = pendientes.slice(0, 16);
     const alias = lote.map(function (p, i) {
       const titulo = jaraTituloDeSlug(p.slug).replace(/["\\]/g, ' ').trim() || p.slug.replace(/-/g, ' ');
@@ -5077,6 +5119,7 @@ async function jaraPintarAniList(filas) {
       if (fallos === 1) log('jara pintor: la consulta a AniList falló (' + ((eA && eA.message) || String(eA)) + ')');
       break;
     }
+    const antesCubiertas = cubiertas;
     for (let i = 0; i < lote.length; i++) {
       const nodo = datos ? datos['a' + i] : null;
       const url = nodo && nodo.coverImage ? (nodo.coverImage.extraLarge || nodo.coverImage.large) : '';
@@ -5097,6 +5140,44 @@ async function jaraPintarAniList(filas) {
             try { kino.storage.set('ajJaraKitsu2:' + lote[i].slug, '-'); } catch (eS) {}
           }
         }
+      }
+    }
+    /* v0.9.16 «LA SONDA DE LA FORMA PAGE»: el Registro del 09:52 (0.9.15)
+     * mostró el cuadro completo: tandas de alias con data presente y
+     * CERO cubiertas SIEMPRE (0 de 16, 0 de 16…): la forma de tanda ya
+     * no encuentra nada en AniList y las locations del 404 apuntan
+     * dentro de nuestra consulta. Si la tanda rindió nada y el transporte
+     * vivo (datos presentes), se pregunta UN título con la forma Page
+     * (la que usan los clientes nuevos: Page(perPage:1) + sort:
+     * SEARCH_MATCH); si rinde, el pintor adopta la forma Page y la
+     * próxima tanda va un título por consulta (el tope de 30/min
+     * degradado de AniList manda). Si tampoco rinde, el log publica la
+     * consulta exacta de la tanda para sentenciar la mala forma. */
+    if (datos && cubiertas === antesCubiertas && consultas < 3 && lote.length) {
+      const probe = lote[0];
+      const tituloP = jaraTituloDeSlug(probe.slug).replace(/["\\]/g, ' ').trim() || probe.slug.replace(/-/g, ' ');
+      if (!ajPintorLogueoTanda) {
+        ajPintorLogueoTanda = true;
+        log('jara pintor: la tanda preguntó: ' + String(alias || '').slice(0, 170) + '…');
+      }
+      try {
+        const rP = await traer('https://graphql.anilist.co', { json: { query: 'query { Page(perPage:1) { media(search:"' + tituloP + '", type: ANIME, sort: SEARCH_MATCH) { coverImage { extraLarge large } } } }' }, timeoutMs: 10000, cuerpoSiempre: true });
+        consultas++;
+        let pP = null;
+        try { pP = JSON.parse(rP.text || '{}'); } catch (eP2) { pP = null; }
+        const nodoP = pP && pP.data && pP.data.Page && pP.data.Page.media && pP.data.Page.media[0];
+        const urlP = nodoP && nodoP.coverImage ? (nodoP.coverImage.extraLarge || nodoP.coverImage.large) : '';
+        if (urlP) {
+          ajPintorFormaPage = true;
+          try { kino.storage.set('ajJaraKitsu2:' + probe.slug, urlP); } catch (eS2) {}
+          probe.it.poster = urlP;
+          cubiertas++;
+          log('jara pintor: la forma Page de AniList SÍ dio cubierta para «' + tituloP + '»; las próximas tandas van un título por consulta');
+        } else {
+          log('jara pintor: la forma Page tampoco dio (status ' + rP.status + ', dice: ' + String(rP.text || '').replace(/\s+/g, ' ').trim().slice(0, 150) + ')');
+        }
+      } catch (eP) {
+        log('jara pintor: la sonda de la forma Page falló (' + ((eP && eP.message) || String(eP)) + ')');
       }
     }
   }
@@ -5957,6 +6038,64 @@ registrarFuente({
         while ((j = jsRe.exec(texto)) && jss.length < 4) jss.push(String(j[1]).slice(0, 90));
         log('jl censo v2 enlaces: ' + (animes.length ? '/anime/ ' + animes.join(' § ') + ' | ' : '') + (jl2s.length ? 'jl2 ' + jl2s.join(' § ') + ' | ' : '') + (jss.length ? 'js ' + jss.join(' § ') : 'sin js'));
       }
+    }
+    /* v0.9.16 «LA PRUEBA DEL AJAX»: el censo v2 del teléfono (09:52)
+     * sentenció que la ficha nueva es la plantilla animeflv
+     * (/animeflv/css, barra «Mayor a menor» con sortEpisodes) con el
+     * contenedor de episodios VACÍO en el HTML: la lista llega por
+     * AJAX. Se prueba el endpoint canónico de esa plantilla; SOLO se
+     * leen episodios de un JSON verificado en vivo con números de
+     * episodio dentro (nada de fe). */
+    if (!lista.length) {
+      const idNum = String(slug).split('/')[0];
+      if (/^\d+$/.test(idNum)) {
+        let rA = null;
+        try {
+          rA = await traer(BASE_JL + '/api/anime/episodes?id=' + idNum, { timeoutMs: 8000, cuerpoSiempre: true, headers: { Referer: BASE_JL + '/anime/' + slug + '/', 'X-Requested-With': 'XMLHttpRequest' } });
+        } catch (eA3) { rA = null; }
+        log('jl ajax: status ' + (rA ? rA.status : 0) + (rA && rA.text ? ', dice: ' + String(rA.text).replace(/\s+/g, ' ').trim().slice(0, 160) : ', sin cuerpo'));
+        if (rA && rA.ok && rA.text) {
+          let jA = null;
+          try { jA = JSON.parse(rA.text); } catch (eJ4) { jA = null; }
+          const candA = jA ? (Array.isArray(jA) ? jA : (jA && Array.isArray(jA.episodes) ? jA.episodes : (jA && Array.isArray(jA.data) ? jA.data : null))) : null;
+          if (candA) {
+            let nuevosA = 0;
+            for (let iA = 0; iA < candA.length && lista.length < 400; iA++) {
+              const cE = candA[iA];
+              let nCrudo = null;
+              if (typeof cE === 'number') nCrudo = cE;
+              else if (Array.isArray(cE)) nCrudo = cE[0];
+              else if (cE && typeof cE === 'object') {
+                if (typeof cE.number === 'number') nCrudo = cE.number;
+                else if (typeof cE.num === 'number') nCrudo = cE.num;
+                else if (typeof cE.episode === 'number') nCrudo = cE.episode;
+                else if (typeof cE.number === 'string') nCrudo = cE.number;
+                else if (typeof cE.num === 'string') nCrudo = cE.num;
+              }
+              const nE = parseInt(nCrudo, 10);
+              if (!(nE >= 1 && nE <= 9999) || vistos.has(nE)) continue;
+              vistos.add(nE);
+              lista.push({ season: 1, number: nE, ref: 'jl:' + slug + ':' + nE, title: 'Episodio ' + nE });
+              nuevosA++;
+            }
+            if (nuevosA) log('jl ficha «' + slug + '»: ' + nuevosA + ' episodios del ajax /api/anime/episodes (id ' + idNum + ')');
+          }
+        }
+      }
+      /* v0.9.16 «CENSO V3»: si el ajax no bastó, se publican TODOS los
+       * scripts .js (el v2 solo vio 4 y faltaba el script propio de la
+       * app, que delata el endpoint real), la rebanada desde la barra de
+       * orden (el contenedor vacío y sus data-atributos) y la primera
+       * mención de api/ajax en el HTML. */
+      const jsRe3 = /src\s*=\s*["']([^"'\s>]+\.js[^"'\s>]*)/gi;
+      const jss3 = [];
+      let j3;
+      while ((j3 = jsRe3.exec(texto)) && jss3.length < 8) jss3.push(String(j3[1]).slice(0, 90));
+      log('jl censo v3 js: ' + (jss3.length ? jss3.join(' § ') : 'sin js'));
+      const lM = /lstopt-frm/i.exec(texto);
+      if (lM) log('jl censo v3 lista: …' + texto.slice(lM.index, lM.index + 420).replace(/\s+/g, ' ').trim().slice(0, 400) + '…');
+      const aM = /(\/api\/[a-z0-9\/_-]+|XMLHttpRequest)/i.exec(texto);
+      if (aM) log('jl censo v3 api: …' + texto.slice(Math.max(0, aM.index - 120), aM.index + 220).replace(/\s+/g, ' ').trim().slice(0, 320) + '…');
     }
     if (!lista.length) {
       throw kino.error('not_found', 'Anime-JL: 0 capítulos', {
