@@ -1357,7 +1357,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.22';
+const VERSION = '0.9.23';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -10388,6 +10388,70 @@ function cuerpoNoticias(state, cuerpo) {
   cuerpo.push({ type: 'Text', text: 'Noticias por AniFeed · MyAnimeList News', textEn: 'News by AniFeed · MyAnimeList News', style: 'caption' });
 }
 
+/* v0.9.23 «EL CALENDARIO EN CASA»: la pestaña Emisión pide la puerta
+ * «emision» de AniFeed (llamada «dia»): qué se emite cada día local y a
+ * qué hora, según AniList. Solo lectura: título, episodio, hora y portada. */
+async function traerEmision(dia) {
+  try {
+    if (typeof kino.plugins !== 'object' || !kino.plugins || typeof kino.plugins.call !== 'function') {
+      return { emisionDatos: [], emisionError: 'provider_missing' };
+    }
+    const r = await kino.plugins.call('anifeed', 'dia', { dia: dia });
+    const lista = Array.isArray(r) ? r : (r && Array.isArray(r.items) ? r.items : null);
+    if (!lista) return { emisionDatos: [], emisionError: 'bad_output' };
+    return { emisionDatos: lista.slice(0, 24), emisionError: false };
+  } catch (e) {
+    return { emisionDatos: [], emisionError: (e && e.code) || 'provider_failed' };
+  }
+}
+
+function cuerpoEmision(state, cuerpo) {
+  const dia = Math.max(0, Math.min(6, Math.floor(Number(state.emisionDia) || 0)));
+  const NOMBRES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  const hoyDia = new Date().getDay();
+  const etiquetas = [];
+  for (let i = 0; i < 7; i++) {
+    if (i === 0) etiquetas.push('Hoy');
+    else if (i === 1) etiquetas.push('Mañana');
+    else { const n = NOMBRES[(hoyDia + i) % 7]; etiquetas.push(n.charAt(0).toUpperCase() + n.slice(1)); }
+  }
+  cuerpo.push({ type: 'Text', text: 'Emisión de anime', textEn: 'Anime schedule', style: 'h3' });
+  cuerpo.push({ type: 'Text', text: 'Qué se emite cada día y a qué hora, por AniFeed (AniList).', textEn: 'What airs each day and when, by AniFeed (AniList).', style: 'caption' });
+  cuerpo.push({ type: 'TabBar', tabs: etiquetas.map((t, i) => ({ id: String(i), label: t })), value: String(dia), onChanged: 'emisionDia', divider: false });
+  if (state.emisionError) {
+    if (state.emisionError === 'provider_missing') {
+      cuerpo.push({ type: 'emptyState', title: 'Falta el hermano AniFeed', text: 'El calendario de emisión viene del plugin AniFeed (Susejing/kino-anifeed). Instálalo y esta pestaña cobra vida.', icon: 'calendar' });
+      cuerpo.push({ type: 'Button', labelText: 'Instalar AniFeed', onPressed: 'instalarAnifeed', alignSelf: 'center' });
+    } else {
+      cuerpo.push({ type: 'emptyState', title: 'Emisión no disponible', text: 'AniFeed no respondió (aviso ' + String(state.emisionError) + '). Revisa tu conexión y vuelve a probar.', icon: 'warning' });
+      cuerpo.push({ type: 'Button', labelText: 'Reintentar', onPressed: 'recargarEmision', alignSelf: 'center' });
+    }
+    return;
+  }
+  if (!Array.isArray(state.emisionDatos)) {
+    cuerpo.push({ type: 'Skeleton', shape: 'block', height: 120 });
+    cuerpo.push({ type: 'Skeleton', shape: 'block', height: 120 });
+    return;
+  }
+  if (!state.emisionDatos.length) {
+    cuerpo.push({ type: 'emptyState', title: 'Sin emisiones ese día', text: 'AniList no reporta estrenos para este día. Prueba con otro día de la barra.', icon: 'calendar' });
+    return;
+  }
+  for (const it of state.emisionDatos) {
+    const n = it || {};
+    const linea = (n.episodio ? String(n.episodio) + ' · ' : '') + '🕒 ' + String(n.hora || '--:--');
+    const fila = { type: 'Row', crossAxisAlignment: 'start', gap: 12, children: [
+      { type: 'Column', gap: 4, children: [
+        { type: 'Text', text: String(n.title || 'Sin título'), style: 'h3' },
+        { type: 'Text', text: linea }
+      ] }
+    ] };
+    if (n.imagen && String(n.imagen).indexOf('https://') === 0) fila.children.unshift({ type: 'Image', url: String(n.imagen), aspect: '2:3', width: 96 });
+    cuerpo.push({ type: 'Card', variant: 'outlined', children: [fila] });
+  }
+  cuerpo.push({ type: 'Text', text: 'Horarios por AniFeed · AniList', textEn: 'Schedule by AniFeed · AniList', style: 'caption' });
+}
+
 async function screen(arg) {
   const a = arg || {};
   const state = a.state && typeof a.state === 'object' ? a.state : {};
@@ -10409,7 +10473,10 @@ async function screen(arg) {
    * retira (el chip «Elegir fuente» del cuerpo queda como único
    * selector) y en su lugar viaja Noticias, que lee la puerta de
    * protocolo «noticias» del hermano AniFeed (kino.plugins.call). */
-  const tab = state.tab === 'fuentes' ? 'fuentes' : (state.tab === 'noticias' ? 'noticias' : 'inicio');
+  /* v0.9.23 «EL CALENDARIO EN CASA»: tercera pestaña Emisión en el centro,
+   * que lee la puerta «emision» de AniFeed (qué se emite cada día y a qué
+   * hora, datos de AniList). También entra el tema azul de la casa. */
+  const tab = state.tab === 'fuentes' ? 'fuentes' : (state.tab === 'noticias' ? 'noticias' : (state.tab === 'emision' ? 'emision' : 'inicio'));
   if (tab === 'fuentes') {
     const actual = fuenteValida(state.fuente) || 'todas';
     cuerpo.push({ type: 'Text', text: 'Elige la fuente del Inicio', textEn: 'Pick the Home source', style: 'h3' });
@@ -10424,6 +10491,8 @@ async function screen(arg) {
     cuerpo.push({ type: 'Text', text: 'La fuente queda recordada para tus próximas visitas.', textEn: 'The source is remembered for your next visits.', style: 'caption' });
   } else if (tab === 'noticias') {
     cuerpoNoticias(state, cuerpo);
+  } else if (tab === 'emision') {
+    cuerpoEmision(state, cuerpo);
   } else if (state.errorPantalla === true) {
     cuerpo.push({ type: 'errorState', title: 'No se pudo cargar', text: 'Ninguna fuente respondió. Revisa tu conexión y vuelve a probar.' });
     cuerpo.push({ type: 'Button', labelText: 'Reintentar', onPressed: 'recargar', alignSelf: 'center' });
@@ -10544,6 +10613,7 @@ async function screen(arg) {
            * señas (ref, kind, id, title) — la regla de ui.md; con
            * solo ref y kind Kino contesta «No se pudo abrir este
            * título», como el teléfono confesó de la 0.6.19. */
+
           onTap: { go: { title: {
             ref: String(it.ref || ''),
             kind: it.kind === 'movie' ? 'movie' : 'series',
@@ -10613,7 +10683,6 @@ async function screen(arg) {
           type: 'Text',
           text: f ? f.etiqueta : b.fuente,
           style: 'h3',
-
           tooltip: 'Ver solo esta fuente',
           tooltipEn: 'Show this source only',
           onTap: { event: 'fuente', arg: b.fuente }
@@ -10634,6 +10703,11 @@ async function screen(arg) {
      * un AlertDialog declarado en el árbol que el evento 'acerca' abre
      * con su { open: key }. */
     cuerpo.push({ type: 'Text', text: 'AniJing ' + VERSION + ' · El anime con la firma de Susejing', style: 'caption', padding: 4 });
+    /* v0.9.23: el tema azul de la casa; si ya está activo, el botón
+     * ofrece volver al tema de Kino. */
+    cuerpo.push(a.activeTheme === 'anijing-azul'
+      ? { type: 'TextButton', labelText: 'Volver al tema de Kino', labelTextEn: 'Back to Kino\'s theme', onPressed: 'temaKino', alignSelf: 'center' }
+      : { type: 'TextButton', labelText: 'Poner el tema azul AniJing', labelTextEn: 'Use the AniJing blue theme', onPressed: 'temaAzul', alignSelf: 'center' });
     cuerpo.push({ type: 'TextButton', labelText: 'Acerca de AniJing', labelTextEn: 'About AniJing', onPressed: 'acerca', alignSelf: 'center' });
     cuerpo.push({
       type: 'AlertDialog', key: 'acercaPop',
@@ -10688,6 +10762,7 @@ async function screen(arg) {
       type: 'NavigationBar',
       items: [
         { key: 'inicio', icon: 'home', label: 'Inicio', labelEn: 'Home' },
+        { key: 'emision', icon: 'calendar', label: 'Emisión', labelEn: 'Schedule' },
         { key: 'noticias', icon: 'language', label: 'Noticias', labelEn: 'News' }
       ],
       value: tab,
@@ -10704,15 +10779,33 @@ async function screenEvent(e) {
    * el evento 'tab' con value = la llave; se fusiona en el estado y las
    * filas de siempre viajan intactas. */
   if (nombre === 'tab') {
-    /* v0.9.21: tres pestañas. Al caer en Noticias SIN datos todavía, la
-     * misma llamada trae las noticias (la pantalla no vuelve a pedir
-     * nada: el parche viaja en el estado). */
-    const nuevo = ev.value === 'fuentes' ? 'fuentes' : (ev.value === 'noticias' ? 'noticias' : 'inicio');
+    /* v0.9.23: cuatro pestañas. Al caer en Noticias o Emisión SIN datos
+     * todavía, la misma llamada trae los datos (la pantalla no vuelve a
+     * pedir nada: el parche viaja en el estado). */
+    const nuevo = ev.value === 'fuentes' ? 'fuentes' : (ev.value === 'noticias' ? 'noticias' : (ev.value === 'emision' ? 'emision' : 'inicio'));
     if (nuevo === 'noticias' && !Array.isArray(state.noticias) && !state.noticiasError) {
       const r = await traerNoticias();
       return { state: Object.assign({}, state, { tab: 'noticias' }, r) };
     }
+    if (nuevo === 'emision' && !Array.isArray(state.emisionDatos) && !state.emisionError) {
+      const dia = Math.max(0, Math.min(6, Math.floor(Number(state.emisionDia) || 0)));
+      const r2 = await traerEmision(dia);
+      return { state: Object.assign({}, state, { tab: 'emision' }, r2) };
+    }
     return { state: Object.assign({}, state, { tab: nuevo }) };
+  }
+  if (nombre === 'emisionDia') {
+    /* v0.9.23: la TabBar de días de la pestaña Emisión manda el día en
+     * value (o arg); se trae SU lista y el día queda recordado. */
+    const crudo = ev.value !== undefined && ev.value !== null ? ev.value : ev.arg;
+    const dia = Math.max(0, Math.min(6, Math.floor(Number(crudo) || 0)));
+    const r3 = await traerEmision(dia);
+    return { state: Object.assign({}, state, { emisionDia: dia }, r3) };
+  }
+  if (nombre === 'recargarEmision') {
+    const dia = Math.max(0, Math.min(6, Math.floor(Number(state.emisionDia) || 0)));
+    const r4 = await traerEmision(dia);
+    return { state: Object.assign({}, state, r4) };
   }
   if (nombre === 'recargarNoticias') {
     const r = await traerNoticias();
@@ -10727,6 +10820,10 @@ async function screenEvent(e) {
   if (nombre === 'instalarAnifeed') {
     return { go: { installPlugin: { repo: 'Susejing/kino-anifeed' } } };
   }
+  /* v0.9.23: el tema azul de la casa (appThemes del manifiesto); solo
+   * desde el toque de la persona, como manda go.useTheme. */
+  if (nombre === 'temaAzul') return { go: { useTheme: { theme: 'anijing-azul' } } };
+  if (nombre === 'temaKino') return { go: { useTheme: { theme: null } } };
   if (nombre === 'open' || nombre === 'recargar' || nombre === 'rearmarTodas') {
     const fuente = fuenteDePantalla(state);
     /* v0.6.98: «rearmarTodas» re-arma SIN servir bodega (el reloj

@@ -1,7 +1,7 @@
 {
   "id": "anijing",
   "name": "AniJing",
-  "version": "0.9.22",
+  "version": "0.9.23",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "Anime en español: AnimeAV1, MonosChinos, LataAnime, OtakusTV, AnimeYT, EstrenosAnime, AnimeJara, Anime-JL, MundoDonghua, SeriesDonghua, DonghuaLife, IvAnime, Az-Animex y BeatZ-Anime, con pantalla propia, búsqueda, fichas, episodios y extractores. El anime con la firma de Susejing.",
@@ -417,8 +417,38 @@
       "repo": "Susejing/kino-anifeed",
       "door": "noticias",
       "calls": [
-        "list"
+        "list",
+        "dia"
       ]
     }
-  }
+  },
+  "appThemes": [
+    {
+      "id": "anijing-azul",
+      "name": {
+        "es": "AniJing Azul",
+        "en": "AniJing Blue"
+      },
+      "colors": {
+        "accent": "#2563EB",
+        "onAccent": "#FFFFFF",
+        "background": "#0A1220",
+        "surface": "#14213A",
+        "surfaceHigh": "#1D2B4A",
+        "textPrimary": "#F5F5F5",
+        "textSecondary": "#93A8CC",
+        "focus": "#FFFFFF",
+        "onFocus": "#000000"
+      },
+      "background": {
+        "type": "gradient",
+        "colors": [
+          "#0A1220",
+          "#10203F"
+        ],
+        "angle": 180
+      },
+      "pluginColors": "override"
+    }
+  ]
 }
