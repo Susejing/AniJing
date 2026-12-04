@@ -1,6 +1,10 @@
 // AniJing — anime puro para Kino: catálogo, búsqueda, fichas, episodios y reproducción
 // desde AnimeAV1, MonosChinos y LataAnime, con extractores para todos sus servidores.
 // Repositorio: https://github.com/Susejing/AniJing
+// v0.9.20 «LA INTERFAZ DE BILIBILI»: la pantalla deja su AppBar (la barra nativa de
+// Kino ya está y la nuestra quedaba repetida), gana pestañas abajo (Inicio / Fuentes)
+// y el selector de fuente vive en su propia pestaña; la lupa y el selector pasan a
+// botones del cuerpo. Lupa del AppBar = chip Buscar del cuerpo.
 //
 // Copyright (C) 2026 Susejing
 //
@@ -1352,7 +1356,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.19';
+const VERSION = '0.9.20';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -10320,12 +10324,15 @@ async function screen(arg) {
   if (heroLista.length > 1) heroIdxSafe = Math.max(0, Number(state.heroIdx) || 0) % heroLista.length;
   const hero = heroLista.length ? (heroLista[heroIdxSafe] || heroLista[0]) : null;
   const cuerpo = [];
-  /* v0.6.11 «La lista completa»: el menú nativo de Kino corta en 8
-   * entradas y no se desplaza — con diez fuentes, VerAnime e IvAnime
-   * quedaban debajo del corte, invisibles. El selector se dibuja aquí,
-   * en el propio lienzo, donde la lista es tan larga como haga falta. */
-  if (state.elegirFuentes === true) {
+  /* v0.9.20 «LA INTERFAZ DE BILIBILI»: la pantalla se parte en dos
+   * pestañas (Inicio / Fuentes) con la NavigationBar de abajo, y el
+   * AppBar propio se retira: Kino ya pone la barra nativa (menuOpens
+   * screen) y la nuestra quedaba repetida debajo. La lupa y el
+   * selector de fuente pasan a botones del cuerpo. */
+  const tab = state.tab === 'fuentes' ? 'fuentes' : 'inicio';
+  if (tab === 'fuentes') {
     const actual = fuenteValida(state.fuente) || 'todas';
+    cuerpo.push({ type: 'Text', text: 'Elige la fuente del Inicio', textEn: 'Pick the Home source', style: 'h3' });
     for (const x of FUENTES_PANTALLA) {
       cuerpo.push({
         type: 'Text',
@@ -10334,7 +10341,7 @@ async function screen(arg) {
         onTap: { event: 'elegirFuente', arg: x.id }
       });
     }
-    cuerpo.push({ type: 'Button', labelText: 'Cancelar', onPressed: 'cerrarFuentes', alignSelf: 'center' });
+    cuerpo.push({ type: 'Text', text: 'La fuente queda recordada para tus próximas visitas.', textEn: 'The source is remembered for your next visits.', style: 'caption' });
   } else if (state.errorPantalla === true) {
     cuerpo.push({ type: 'errorState', title: 'No se pudo cargar', text: 'Ninguna fuente respondió. Revisa tu conexión y vuelve a probar.' });
     cuerpo.push({ type: 'Button', labelText: 'Reintentar', onPressed: 'recargar', alignSelf: 'center' });
@@ -10557,37 +10564,49 @@ async function screen(arg) {
       buttons: [{ label: 'Cerrar', labelEn: 'Close' }]
     });
   }
-  return {
-    type: 'Scaffold',
-    appBar: {
-      type: 'AppBar', dense: true, divider: false, mergeWithKinoBar: true,
-      leading: { type: 'IconButton', icon: 'arrow_back', labelText: 'Cerrar', onPressed: { go: { close: true } } },
-      title: 'AniJing',
-      actions: [
-        { type: 'IconButton', icon: 'search', labelText: 'Buscar', onPressed: 'buscarLupa' },
-        { type: 'IconButton', icon: 'tune', labelText: 'Elegir fuente', onPressed: 'fuentes' }
+  const arriba = tab === 'fuentes' ? [] : [
+    /* v0.9.20: los dos botones que vivían en el AppBar ahora viajan
+     * en una Row del cuerpo (la barra nativa de Kino manda arriba). */
+    {
+      type: 'Row',
+      children: [
+        { type: 'TextButton', labelText: 'Buscar', labelTextEn: 'Search', icon: 'search', onPressed: 'buscarLupa' },
+        { type: 'TextButton', labelText: 'Elegir fuente', labelTextEn: 'Pick source', icon: 'tune', onPressed: 'fuentes' }
       ]
     },
+    {
+      /* v0.6.36 «El recadero»: el campo de búsqueda de verdad.
+       * El Enter (o su propia lupa) manda la palabra a la búsqueda
+       * de Kino. */
+      type: 'TextField',
+      key: 'ajq',
+      kind: 'search',
+      maxLength: 100,
+      labelText: 'Buscar', labelTextEn: 'Search',
+      hintText: 'Buscar en AniJing (p. ej. grisaia)', hintTextEn: 'Search AniJing (e.g. grisaia)',
+      onSubmitted: 'buscar',
+      trailingIcon: 'search', trailingLabel: 'Buscar', trailingLabelEn: 'Search', onTrailingTap: 'buscar'
+    }
+  ];
+  return {
+    type: 'Scaffold',
     body: {
       type: 'SingleChildScrollView',
       children: [{
         type: 'Column',
         gap: 16,
         padding: { compact: 12, medium: 16, expanded: 24 },
-        children: [{
-          /* v0.6.36 «El recadero»: el campo de búsqueda de verdad.
-           * La lupa del appBar lo enfoca; el Enter (o su propia
-           * lupa) manda la palabra a la búsqueda de Kino. */
-          type: 'TextField',
-          key: 'ajq',
-          kind: 'search',
-          maxLength: 100,
-          labelText: 'Buscar', labelTextEn: 'Search',
-          hintText: 'Buscar en AniJing (p. ej. grisaia)', hintTextEn: 'Search AniJing (e.g. grisaia)',
-          onSubmitted: 'buscar',
-          trailingIcon: 'search', trailingLabel: 'Buscar', trailingLabelEn: 'Search', onTrailingTap: 'buscar'
-        }].concat(cuerpo)
+        children: arriba.concat(cuerpo)
       }]
+    },
+    bottomNavigationBar: {
+      type: 'NavigationBar',
+      items: [
+        { key: 'inicio', icon: 'home', label: 'Inicio', labelEn: 'Home' },
+        { key: 'fuentes', icon: 'tune', label: 'Fuentes', labelEn: 'Sources' }
+      ],
+      value: tab,
+      onChanged: 'tab'
     }
   };
 }
@@ -10596,6 +10615,12 @@ async function screenEvent(e) {
   const ev = e || {};
   const state = ev.state && typeof ev.state === 'object' ? ev.state : {};
   const nombre = String(ev.name || '');
+  /* v0.9.20 «LA INTERFAZ DE BILIBILI»: la NavigationBar de abajo manda
+   * el evento 'tab' con value = la llave; se fusiona en el estado y las
+   * filas de siempre viajan intactas. */
+  if (nombre === 'tab') {
+    return { state: Object.assign({}, state, { tab: ev.value === 'fuentes' ? 'fuentes' : 'inicio' }) };
+  }
   if (nombre === 'open' || nombre === 'recargar' || nombre === 'rearmarTodas') {
     const fuente = fuenteDePantalla(state);
     /* v0.6.98: «rearmarTodas» re-arma SIN servir bodega (el reloj
@@ -10642,16 +10667,12 @@ async function screenEvent(e) {
     return { go: { search: { q: q } } };
   }
   if (nombre === 'fuentes') {
-    /* v0.6.11: ya no es el menú nativo (corta en 8) sino el selector del
-     * lienzo: el botón de arriba lo abre y lo cierra. */
-    const ns = Object.assign({}, state);
-    ns.elegirFuentes = !ns.elegirFuentes;
-    return { state: ns };
+    /* v0.9.20: el selector ya no es un overlay del lienzo: es la
+     * pestaña Fuentes de la NavigationBar. */
+    return { state: Object.assign({}, state, { tab: 'fuentes', elegirFuentes: false }) };
   }
   if (nombre === 'cerrarFuentes') {
-    const ns = Object.assign({}, state);
-    ns.elegirFuentes = false;
-    return { state: ns };
+    return { state: Object.assign({}, state, { tab: 'inicio', elegirFuentes: false }) };
   }
   if (nombre === 'elegirFuente') {
     const nueva = fuenteValida(ev.arg) || 'todas';
@@ -10662,13 +10683,13 @@ async function screenEvent(e) {
     }
     try {
       const datos = await cargarPantalla(nueva);
-      const rta = { state: { fuente: nueva, filas: datos.filas, hero: datos.hero, errorPantalla: false, elegirFuentes: false } };
+      const rta = { state: { fuente: nueva, filas: datos.filas, hero: datos.hero, errorPantalla: false, elegirFuentes: false, tab: 'inicio' } };
       const nom = FUENTES_PANTALLA.filter((x) => x.id === nueva)[0];
       if (nom) rta.toast = nom.nombre;
       return rta;
     } catch (err) {
       log('cargar «' + nueva + '» falló', (err && err.message) || String(err));
-      return { state: { fuente: nueva, errorPantalla: true, elegirFuentes: false } };
+      return { state: { fuente: nueva, errorPantalla: true, elegirFuentes: false, tab: 'inicio' } };
     }
   }
   if (nombre === 'fuente') {
@@ -10680,13 +10701,13 @@ async function screenEvent(e) {
     }
     try {
       const datos = await cargarPantalla(nueva);
-      const rta = { state: { fuente: nueva, filas: datos.filas, hero: datos.hero, errorPantalla: false, elegirFuentes: false } };
+      const rta = { state: { fuente: nueva, filas: datos.filas, hero: datos.hero, errorPantalla: false, elegirFuentes: false, tab: 'inicio' } };
       const nom = FUENTES_PANTALLA.filter((x) => x.id === nueva)[0];
       if (nom) rta.toast = nom.nombre;
       return rta;
     } catch (err) {
       log('cargar «' + nueva + '» falló', (err && err.message) || String(err));
-      return { state: { fuente: nueva, errorPantalla: true, elegirFuentes: false } };
+      return { state: { fuente: nueva, errorPantalla: true, elegirFuentes: false, tab: 'inicio' } };
     }
   }
   /* v0.8.0 «NUEVO A LA VISTA»: el chip de género tocado. Tomar un
@@ -10708,7 +10729,7 @@ async function screenEvent(e) {
       /* «Todos»: el catálogo entero de la fuente (bodega o re-arma). */
       try {
         const datos = await cargarPantalla(fId, false);
-        return { state: { fuente: fId, filas: datos.filas, hero: datos.hero, heroes: Array.isArray(datos.heroes) && datos.heroes.length ? datos.heroes : (datos.hero ? [datos.hero] : []), ausentes: Array.isArray(datos.ausentes) ? datos.ausentes : [], sigues: Array.isArray(datos.sigues) ? datos.sigues : [], heroIdx: 0, errorPantalla: false, elegirFuentes: false } };
+        return { state: { fuente: fId, filas: datos.filas, hero: datos.hero, heroes: Array.isArray(datos.heroes) && datos.heroes.length ? datos.heroes : (datos.hero ? [datos.hero] : []), ausentes: Array.isArray(datos.ausentes) ? datos.ausentes : [], sigues: Array.isArray(datos.sigues) ? datos.sigues : [], heroIdx: 0, errorPantalla: false, elegirFuentes: false, tab: 'inicio' } };
       } catch (err) {
         log('volver a «Todos» en ' + fId + ' falló', (err && err.message) || String(err));
         return { toast: 'No pude volver al catálogo entero: revisa tu conexión.', state: Object.assign({}, state) };
