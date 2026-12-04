@@ -898,6 +898,7 @@
 // MediaFire (/file/<clave>/, ?<clave> o /download/<clave>) que el
 // plugin ignoraba porque solo conocía carpetas — la página del
 // archivo ya se sabe abrir desde la 0.6.28, así que se cosechan las
+
 // claves y cada una es una «Película» (o «Parte N» si son varias).
 // Y el aviso honesto aprendió a dar nombre y apellido: dice QUÉ
 // servicios usa esa ficha (TeraBox, FireLoad, Mega…) y avisa cuando
@@ -1356,7 +1357,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.20';
+const VERSION = '0.9.21';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -1798,6 +1799,7 @@ function puedeCapturar() {
 /* v0.6.2: la publicidad se interpone en el video (el anuncio pre-roll de
  * OtakusTV llegó a la boca de la captura). La cacería ahora mira la URL
  * antes de abrir la boca: las redes de anuncios se descartan y los
+
  * manifiestos (m3u8/mpd) ganan, que los capítulos de verdad casi siempre
  * son HLS; los mp4/webm vienen detrás. */
 const ANUNCIO_RE = /doubleclick|googlesyndication|adserver|\/ads?[\/._-]|propeller|adsterra|popads|popunder|exoclick|juicyads|hilltop|clickadu|trafficjunky|adnetwork|monetiz|teaser|vignette|pre-?roll|-banner[._\/]|wingsmob/i;
@@ -2698,6 +2700,7 @@ registrarFuente({
      * núcleo — Kino limita las peticiones por llamada (60) y la
      * fan-out completa de las diez fuentes lo reventaba (la 0.6.25
      * murió así en el teléfono). */
+
     if (solo === true) {
       const nucleo = NUCLEO_TODAS.av1;
       if (nucleo) defs = defs.filter(function (d) { return nucleo.indexOf(d.id) >= 0; });
@@ -3598,6 +3601,7 @@ function servidoresDePagina(html) {
 async function probarConCaptura(epUrl, servers, idx, refDe, etiqueta, refBase) {
   try {
     return await probarServidores(servers, idx, refDe);
+
   } catch (e) {
     if (puedeCapturar() && queda() > 8000) {
       try {
@@ -4498,6 +4502,7 @@ async function easMulti(link) {
   if (!items.length) {
     const gpRe = /go_to_player(?:Vast|)?\(\s*['"](https?:\/\/[^'"]+)['"]/gi;
     while ((m = gpRe.exec(r.text)) && items.length < 14) {
+
       items.push({ dato: m[1], nombre: '', idioma: '' });
     }
   }
@@ -5398,6 +5403,7 @@ async function jaraPosterDe(slug) {
   jaraPosterMarcas = jaraPosterMarcas.filter(function (t) { return ahora - t < JARA_POSTER_VENTANA_MS; });
   if (jaraPosterMarcas.length >= JARA_POSTER_TOPE) {
     throw kino.error('unavailable', 'jara póster «' + slug + '»: grifo de peticiones lleno (Kino reintenta en unos minutos)');
+
   }
   jaraPosterMarcas.push(ahora);
   let url = '';
@@ -6298,6 +6304,7 @@ registrarFuente({
       if (!r.ok) return [];
       const items = mdTarjetas(r.text).slice(0, 25);
       for (const it of items) it.badges = (it.badges || []).concat(['MundoDonghua']);
+
       return items;
     } catch (e) {
       log('md buscar', (e && e.message) || String(e));
@@ -7198,6 +7205,7 @@ registrarFuente({
     if (!servers.length) {
       /* v0.6.79: el reproductor de DonghuaLife carga por JavaScript —
        * el HTML crudo puede venir sin embeds. Antes de rendirse, la
+
        * captura del navegador oculto abre la página de verdad y pesca
        * el video (misma red de seguridad de OtakusTV/EstrenosAnime). */
       log('dlf sin embeds en el crudo (' + r.text.length + ' letras) — probando la captura');
@@ -8098,6 +8106,7 @@ function azTarjetasJina(texto) {
 /* El espejo de lectura con un reinterno: el gratis a veces se queda
  * sin aliento (la sonda v44 lo vio devolver 0 bytes). */
 async function azJina(url) {
+
   for (let i = 0; i < 2; i++) {
     const r = await traer(AZ_JINA + url, { timeoutMs: 24000 });
     if (r.ok && r.text && r.text.length > 200) return r.text;
@@ -8998,6 +9007,7 @@ async function btzSeries() {
  * no Lion», con espacios) y todo dio 404; la pantalla real usa el
  * slug del handle y por eso sus portadas sí cargan. */
 function btzSlugDe(nombre) {
+
   return String(nombre).toLowerCase().replace(/[.']/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
@@ -9898,6 +9908,7 @@ const NUCLEO_TODAS = {
   az: ['az-genero-accion', 'az-genero-comedia', 'az-directorio'],
   /* v0.6.38: BeatZ-Anime entra con su catálogo BD. */
   btz: ['btz-catalogo']
+
 };
 
 /* v0.6.70 «La vitrina pulida»: insignia de idioma por fila — las filas
@@ -10312,6 +10323,74 @@ function esqueletoRiel() {
   };
 }
 
+/* v0.9.21 «LAS NOTICIAS DE LA CASA»: la pestaña Noticias pide la puerta de
+ * protocolo «noticias» del hermano AniFeed (repo Susejing/kino-anifeed,
+ * declarada en consumes). Sin AniFeed instalado, la pestaña ofrece el
+ * botón de instalación (go.installPlugin). Devuelve SOLO el parche del
+ * estado: { noticias, noticiasError }. */
+async function traerNoticias() {
+  try {
+    if (typeof kino.plugins !== 'object' || !kino.plugins || typeof kino.plugins.call !== 'function') {
+      return { noticias: [], noticiasError: 'provider_missing' };
+    }
+    const r = await kino.plugins.call('anifeed', 'list', {});
+    const lista = Array.isArray(r) ? r : (r && Array.isArray(r.items) ? r.items : null);
+    if (!lista) return { noticias: [], noticiasError: 'bad_output' };
+    return { noticias: lista.slice(0, 12), noticiasError: false };
+  } catch (e) {
+    return { noticias: [], noticiasError: (e && e.code) || 'provider_failed' };
+  }
+}
+
+/* Pinta la pestaña Noticias. Cada noticia es una tarjeta: título, fecha,
+ * imagen si trae, resumen recortado (el artículo completo vive en el
+ * enlace, que Kino abre con su aviso) y «toca para leer». */
+function cuerpoNoticias(state, cuerpo) {
+  if (state.noticiasError) {
+    if (state.noticiasError === 'provider_missing') {
+      cuerpo.push({ type: 'emptyState', title: 'Falta el hermano AniFeed', text: 'Las noticias vienen del plugin AniFeed (Susejing/kino-anifeed). Instálalo y esta pestaña cobra vida.', icon: 'article' });
+      cuerpo.push({ type: 'Button', labelText: 'Instalar AniFeed', onPressed: 'instalarAnifeed', alignSelf: 'center' });
+    } else {
+      cuerpo.push({ type: 'emptyState', title: 'Noticias no disponibles', text: 'AniFeed no respondió (aviso ' + String(state.noticiasError) + '). Revisa tu conexión y vuelve a probar.', icon: 'cloud_off' });
+      cuerpo.push({ type: 'Button', labelText: 'Reintentar', onPressed: 'recargarNoticias', alignSelf: 'center' });
+    }
+    return;
+  }
+  const lista = Array.isArray(state.noticias) ? state.noticias : null;
+  if (!lista) {
+    cuerpo.push({ type: 'Text', text: 'Noticias de anime', textEn: 'Anime news', style: 'h3' });
+    cuerpo.push({ type: 'Text', text: 'De MyAnimeList, traducidas al español por AniFeed.', textEn: 'From MyAnimeList, translated to Spanish by AniFeed.', style: 'caption' });
+    cuerpo.push({ type: 'Skeleton', shape: 'block', height: 140 });
+    cuerpo.push({ type: 'Skeleton', shape: 'block', height: 140 });
+    return;
+  }
+  if (!lista.length) {
+    cuerpo.push({ type: 'emptyState', title: 'Sin noticias por ahora', text: 'AniFeed no trajo novedades en este momento. Vuelve más tarde.', icon: 'article' });
+    cuerpo.push({ type: 'Button', labelText: 'Reintentar', onPressed: 'recargarNoticias', alignSelf: 'center' });
+    return;
+  }
+  cuerpo.push({ type: 'Text', text: 'Noticias de anime', textEn: 'Anime news', style: 'h3' });
+  for (let i = 0; i < lista.length; i++) {
+    const n = lista[i] || {};
+    const titulo = String(n.title || 'Sin título');
+    const textoCompleto = String(n.texto || '');
+    const texto = textoCompleto.length > 320 ? textoCompleto.slice(0, 320) + '…' : textoCompleto;
+    const card = {
+      type: 'Card', variant: 'outlined',
+      onTap: { event: 'abrirNoticia', arg: String(n.enlace || '') },
+      children: [
+        { type: 'Text', text: titulo, style: 'h3' },
+        { type: 'Text', text: (n.fecha ? String(n.fecha) + ' · ' : '') + 'MyAnimeList', style: 'caption' }
+      ]
+    };
+    if (n.imagen && String(n.imagen).indexOf('https://') === 0) card.children.push({ type: 'Image', url: String(n.imagen), aspect: '16:9' });
+    if (texto) card.children.push({ type: 'Text', text: texto });
+    if (n.enlace) card.children.push({ type: 'Text', text: 'Toca la tarjeta para leerla en el navegador ↗', style: 'caption' });
+    cuerpo.push(card);
+  }
+  cuerpo.push({ type: 'Text', text: 'Noticias por AniFeed · MyAnimeList News', textEn: 'News by AniFeed · MyAnimeList News', style: 'caption' });
+}
+
 async function screen(arg) {
   const a = arg || {};
   const state = a.state && typeof a.state === 'object' ? a.state : {};
@@ -10329,7 +10408,11 @@ async function screen(arg) {
    * AppBar propio se retira: Kino ya pone la barra nativa (menuOpens
    * screen) y la nuestra quedaba repetida debajo. La lupa y el
    * selector de fuente pasan a botones del cuerpo. */
-  const tab = state.tab === 'fuentes' ? 'fuentes' : 'inicio';
+  /* v0.9.21 «LAS NOTICIAS DE LA CASA»: la pestaña Fuentes de abajo se
+   * retira (el chip «Elegir fuente» del cuerpo queda como único
+   * selector) y en su lugar viaja Noticias, que lee la puerta de
+   * protocolo «noticias» del hermano AniFeed (kino.plugins.call). */
+  const tab = state.tab === 'fuentes' ? 'fuentes' : (state.tab === 'noticias' ? 'noticias' : 'inicio');
   if (tab === 'fuentes') {
     const actual = fuenteValida(state.fuente) || 'todas';
     cuerpo.push({ type: 'Text', text: 'Elige la fuente del Inicio', textEn: 'Pick the Home source', style: 'h3' });
@@ -10342,6 +10425,8 @@ async function screen(arg) {
       });
     }
     cuerpo.push({ type: 'Text', text: 'La fuente queda recordada para tus próximas visitas.', textEn: 'The source is remembered for your next visits.', style: 'caption' });
+  } else if (tab === 'noticias') {
+    cuerpoNoticias(state, cuerpo);
   } else if (state.errorPantalla === true) {
     cuerpo.push({ type: 'errorState', title: 'No se pudo cargar', text: 'Ninguna fuente respondió. Revisa tu conexión y vuelve a probar.' });
     cuerpo.push({ type: 'Button', labelText: 'Reintentar', onPressed: 'recargar', alignSelf: 'center' });
@@ -10564,7 +10649,9 @@ async function screen(arg) {
       buttons: [{ label: 'Cerrar', labelEn: 'Close' }]
     });
   }
-  const arriba = tab === 'fuentes' ? [] : [
+  /* v0.9.21: la lupa y el campo solo viven en Inicio; Fuentes y Noticias
+   * pintan su propio encabezado. */
+  const arriba = tab !== 'inicio' ? [] : [
     /* v0.9.20: los dos botones que vivían en el AppBar ahora viajan
      * en una Row del cuerpo (la barra nativa de Kino manda arriba). */
     {
@@ -10603,7 +10690,7 @@ async function screen(arg) {
       type: 'NavigationBar',
       items: [
         { key: 'inicio', icon: 'home', label: 'Inicio', labelEn: 'Home' },
-        { key: 'fuentes', icon: 'tune', label: 'Fuentes', labelEn: 'Sources' }
+        { key: 'noticias', icon: 'article', label: 'Noticias', labelEn: 'News' }
       ],
       value: tab,
       onChanged: 'tab'
@@ -10619,7 +10706,28 @@ async function screenEvent(e) {
    * el evento 'tab' con value = la llave; se fusiona en el estado y las
    * filas de siempre viajan intactas. */
   if (nombre === 'tab') {
-    return { state: Object.assign({}, state, { tab: ev.value === 'fuentes' ? 'fuentes' : 'inicio' }) };
+    /* v0.9.21: tres pestañas. Al caer en Noticias SIN datos todavía, la
+     * misma llamada trae las noticias (la pantalla no vuelve a pedir
+     * nada: el parche viaja en el estado). */
+    const nuevo = ev.value === 'fuentes' ? 'fuentes' : (ev.value === 'noticias' ? 'noticias' : 'inicio');
+    if (nuevo === 'noticias' && !Array.isArray(state.noticias) && !state.noticiasError) {
+      const r = await traerNoticias();
+      return { state: Object.assign({}, state, { tab: 'noticias' }, r) };
+    }
+    return { state: Object.assign({}, state, { tab: nuevo }) };
+  }
+  if (nombre === 'recargarNoticias') {
+    const r = await traerNoticias();
+    return { state: Object.assign({}, state, r) };
+  }
+  if (nombre === 'abrirNoticia') {
+    /* Kino abre el enlace con su aviso propio (go.url, apiVersion 19+). */
+    const href = String(ev.arg || '');
+    if (!href) return { toast: 'Esta noticia no trajo enlace.' };
+    return { go: { url: { href: href, title: 'MyAnimeList' } } };
+  }
+  if (nombre === 'instalarAnifeed') {
+    return { go: { installPlugin: { repo: 'Susejing/kino-anifeed' } } };
   }
   if (nombre === 'open' || nombre === 'recargar' || nombre === 'rearmarTodas') {
     const fuente = fuenteDePantalla(state);
@@ -10701,6 +10809,7 @@ async function screenEvent(e) {
     }
     try {
       const datos = await cargarPantalla(nueva);
+
       const rta = { state: { fuente: nueva, filas: datos.filas, hero: datos.hero, errorPantalla: false, elegirFuentes: false, tab: 'inicio' } };
       const nom = FUENTES_PANTALLA.filter((x) => x.id === nueva)[0];
       if (nom) rta.toast = nom.nombre;
@@ -11264,5 +11373,6 @@ async function action(key) {
 }
 
 export { search, home, browse, episodes, details, resolve, screen, screenEvent, image, action };
+
 
 
