@@ -898,7 +898,6 @@
 // MediaFire (/file/<clave>/, ?<clave> o /download/<clave>) que el
 // plugin ignoraba porque solo conocía carpetas — la página del
 // archivo ya se sabe abrir desde la 0.6.28, así que se cosechan las
-
 // claves y cada una es una «Película» (o «Parte N» si son varias).
 // Y el aviso honesto aprendió a dar nombre y apellido: dice QUÉ
 // servicios usa esa ficha (TeraBox, FireLoad, Mega…) y avisa cuando
@@ -1006,6 +1005,7 @@
 // consultaba TODAS sus filas aunque «Todas» solo muestra el
 // núcleo); Az-Animex sumó 7 más y el aviso llegó: van, iva y az
 // contestaron status 0 (kino.fetch se negó), los pósters de IvAnime
+
 // estallaron con el mismo mensaje y la pantalla quedó en rojo.
 // Cura: en «Todas» (y en el home() de Kino) cada fuente consulta
 // SOLO su núcleo — las filas que de verdad se muestran ahí: 37
@@ -1357,7 +1357,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.21';
+const VERSION = '0.9.22';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -1799,7 +1799,6 @@ function puedeCapturar() {
 /* v0.6.2: la publicidad se interpone en el video (el anuncio pre-roll de
  * OtakusTV llegó a la boca de la captura). La cacería ahora mira la URL
  * antes de abrir la boca: las redes de anuncios se descartan y los
-
  * manifiestos (m3u8/mpd) ganan, que los capítulos de verdad casi siempre
  * son HLS; los mp4/webm vienen detrás. */
 const ANUNCIO_RE = /doubleclick|googlesyndication|adserver|\/ads?[\/._-]|propeller|adsterra|popads|popunder|exoclick|juicyads|hilltop|clickadu|trafficjunky|adnetwork|monetiz|teaser|vignette|pre-?roll|-banner[._\/]|wingsmob/i;
@@ -2207,6 +2206,7 @@ async function exOkru(u) {
   if (hls && /^https?:\/\//i.test(hls)) {
     return { url: hls, mime: MIME_HLS, headers: { Referer: 'https://ok.ru/', Origin: 'https://ok.ru/', 'User-Agent': UA } };
   }
+
   const rango = { mobile: 1, lowest: 2, low: 3, sd: 4, hd: 5, full: 6, quad: 7, ultra: 8 };
   const vids = (meta.videos || []).filter((v) => v && /^https?:\/\//i.test(v.url || ''));
   vids.sort((a, b) => (rango[b.name] || 0) - (rango[a.name] || 0));
@@ -2700,7 +2700,6 @@ registrarFuente({
      * núcleo — Kino limita las peticiones por llamada (60) y la
      * fan-out completa de las diez fuentes lo reventaba (la 0.6.25
      * murió así en el teléfono). */
-
     if (solo === true) {
       const nucleo = NUCLEO_TODAS.av1;
       if (nucleo) defs = defs.filter(function (d) { return nucleo.indexOf(d.id) >= 0; });
@@ -3408,6 +3407,7 @@ registrarFuente({
       return { items: its, next: its.length ? siguiente : null };
     }
     else if (ref.indexOf('lat-genero-') === 0) { camino = '/genero/' + ref.slice('lat-genero-'.length); paginado = true; }
+
     if (!camino) return null;
     const pag = parseInt(String(cursor || '1'), 10) || 1;
     const num = paginado && pag > 1 ? pag : 1;
@@ -3601,7 +3601,6 @@ function servidoresDePagina(html) {
 async function probarConCaptura(epUrl, servers, idx, refDe, etiqueta, refBase) {
   try {
     return await probarServidores(servers, idx, refDe);
-
   } catch (e) {
     if (puedeCapturar() && queda() > 8000) {
       try {
@@ -4502,7 +4501,6 @@ async function easMulti(link) {
   if (!items.length) {
     const gpRe = /go_to_player(?:Vast|)?\(\s*['"](https?:\/\/[^'"]+)['"]/gi;
     while ((m = gpRe.exec(r.text)) && items.length < 14) {
-
       items.push({ dato: m[1], nombre: '', idioma: '' });
     }
   }
@@ -4610,6 +4608,7 @@ async function easServersDeViejo(texto) {
  * descifran preguntándole a su propio endpoint. El iframe viejo queda
  * de respaldo por si vuelve. */
 async function easServersDe(html) {
+
   const texto = String(html || '');
   const wm = /\bdata-epid\s*=\s*["'](\d+)["']/i.exec(texto);
   if (!wm) return easServersDeViejo(texto);
@@ -5403,7 +5402,6 @@ async function jaraPosterDe(slug) {
   jaraPosterMarcas = jaraPosterMarcas.filter(function (t) { return ahora - t < JARA_POSTER_VENTANA_MS; });
   if (jaraPosterMarcas.length >= JARA_POSTER_TOPE) {
     throw kino.error('unavailable', 'jara póster «' + slug + '»: grifo de peticiones lleno (Kino reintenta en unos minutos)');
-
   }
   jaraPosterMarcas.push(ahora);
   let url = '';
@@ -5811,6 +5809,7 @@ registrarFuente({
         if (!tipo || tipo === 'generic' || tipo === 'multi') continue;
         const clave = tipo + '|' + u;
         if (vistos[clave]) continue;
+
         vistos[clave] = true;
         servers.push({ nombre: '', url: u, tipo: tipo, sufijo: sufijo });
       }
@@ -6304,7 +6303,6 @@ registrarFuente({
       if (!r.ok) return [];
       const items = mdTarjetas(r.text).slice(0, 25);
       for (const it of items) it.badges = (it.badges || []).concat(['MundoDonghua']);
-
       return items;
     } catch (e) {
       log('md buscar', (e && e.message) || String(e));
@@ -7012,6 +7010,7 @@ registrarFuente({
        * trae 9 resultados). La despensa (0.6.93) recuerda lo ya
        * parseado 30 min. */
       const llaveB = 'buscar:' + texto;
+
       let items = dlfDatosDe(llaveB);
       if (!items) {
         const r = await traerDlf(BASE_DLF + '/series?q=' + encodeURIComponent(texto), { timeoutMs: 12000, cuerpoSiempre: true });
@@ -7205,7 +7204,6 @@ registrarFuente({
     if (!servers.length) {
       /* v0.6.79: el reproductor de DonghuaLife carga por JavaScript —
        * el HTML crudo puede venir sin embeds. Antes de rendirse, la
-
        * captura del navegador oculto abre la página de verdad y pesca
        * el video (misma red de seguridad de OtakusTV/EstrenosAnime). */
       log('dlf sin embeds en el crudo (' + r.text.length + ' letras) — probando la captura');
@@ -8106,7 +8104,6 @@ function azTarjetasJina(texto) {
 /* El espejo de lectura con un reinterno: el gratis a veces se queda
  * sin aliento (la sonda v44 lo vio devolver 0 bytes). */
 async function azJina(url) {
-
   for (let i = 0; i < 2; i++) {
     const r = await traer(AZ_JINA + url, { timeoutMs: 24000 });
     if (r.ok && r.text && r.text.length > 200) return r.text;
@@ -8214,6 +8211,7 @@ async function azEpsDe(slug) {
    * MediaFire — su API pública lista los .mp4 por episodio (v50). */
   let tipo = 'mirrored';
   if (!lista.length) {
+
     const mf = /mediafire\.com\/folder\/([a-z0-9]+)/i.exec(r.text);
     if (mf) {
       const eps = await azMfEpis(mf[1]);
@@ -9007,7 +9005,6 @@ async function btzSeries() {
  * no Lion», con espacios) y todo dio 404; la pantalla real usa el
  * slug del handle y por eso sus portadas sí cargan. */
 function btzSlugDe(nombre) {
-
   return String(nombre).toLowerCase().replace(/[.']/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
@@ -9415,6 +9412,7 @@ registrarFuente({
     if (ficha) {
       if (ficha.poster) serie.poster = ficha.poster;
       if (ficha.overview) serie.overview = ficha.overview;
+
     }
     log('btz ficha «' + nombre + '»: ' + lista.length + ' archivo(s) del almacén');
     return { series: serie, episodes: lista };
@@ -9908,7 +9906,6 @@ const NUCLEO_TODAS = {
   az: ['az-genero-accion', 'az-genero-comedia', 'az-directorio'],
   /* v0.6.38: BeatZ-Anime entra con su catálogo BD. */
   btz: ['btz-catalogo']
-
 };
 
 /* v0.6.70 «La vitrina pulida»: insignia de idioma por fila — las filas
@@ -10348,10 +10345,10 @@ async function traerNoticias() {
 function cuerpoNoticias(state, cuerpo) {
   if (state.noticiasError) {
     if (state.noticiasError === 'provider_missing') {
-      cuerpo.push({ type: 'emptyState', title: 'Falta el hermano AniFeed', text: 'Las noticias vienen del plugin AniFeed (Susejing/kino-anifeed). Instálalo y esta pestaña cobra vida.', icon: 'article' });
+      cuerpo.push({ type: 'emptyState', title: 'Falta el hermano AniFeed', text: 'Las noticias vienen del plugin AniFeed (Susejing/kino-anifeed). Instálalo y esta pestaña cobra vida.', icon: 'language' });
       cuerpo.push({ type: 'Button', labelText: 'Instalar AniFeed', onPressed: 'instalarAnifeed', alignSelf: 'center' });
     } else {
-      cuerpo.push({ type: 'emptyState', title: 'Noticias no disponibles', text: 'AniFeed no respondió (aviso ' + String(state.noticiasError) + '). Revisa tu conexión y vuelve a probar.', icon: 'cloud_off' });
+      cuerpo.push({ type: 'emptyState', title: 'Noticias no disponibles', text: 'AniFeed no respondió (aviso ' + String(state.noticiasError) + '). Revisa tu conexión y vuelve a probar.', icon: 'warning' });
       cuerpo.push({ type: 'Button', labelText: 'Reintentar', onPressed: 'recargarNoticias', alignSelf: 'center' });
     }
     return;
@@ -10365,7 +10362,7 @@ function cuerpoNoticias(state, cuerpo) {
     return;
   }
   if (!lista.length) {
-    cuerpo.push({ type: 'emptyState', title: 'Sin noticias por ahora', text: 'AniFeed no trajo novedades en este momento. Vuelve más tarde.', icon: 'article' });
+    cuerpo.push({ type: 'emptyState', title: 'Sin noticias por ahora', text: 'AniFeed no trajo novedades en este momento. Vuelve más tarde.', icon: 'language' });
     cuerpo.push({ type: 'Button', labelText: 'Reintentar', onPressed: 'recargarNoticias', alignSelf: 'center' });
     return;
   }
@@ -10616,6 +10613,7 @@ async function screen(arg) {
           type: 'Text',
           text: f ? f.etiqueta : b.fuente,
           style: 'h3',
+
           tooltip: 'Ver solo esta fuente',
           tooltipEn: 'Show this source only',
           onTap: { event: 'fuente', arg: b.fuente }
@@ -10690,7 +10688,7 @@ async function screen(arg) {
       type: 'NavigationBar',
       items: [
         { key: 'inicio', icon: 'home', label: 'Inicio', labelEn: 'Home' },
-        { key: 'noticias', icon: 'article', label: 'Noticias', labelEn: 'News' }
+        { key: 'noticias', icon: 'language', label: 'Noticias', labelEn: 'News' }
       ],
       value: tab,
       onChanged: 'tab'
@@ -10809,7 +10807,6 @@ async function screenEvent(e) {
     }
     try {
       const datos = await cargarPantalla(nueva);
-
       const rta = { state: { fuente: nueva, filas: datos.filas, hero: datos.hero, errorPantalla: false, elegirFuentes: false, tab: 'inicio' } };
       const nom = FUENTES_PANTALLA.filter((x) => x.id === nueva)[0];
       if (nom) rta.toast = nom.nombre;
@@ -11373,6 +11370,5 @@ async function action(key) {
 }
 
 export { search, home, browse, episodes, details, resolve, screen, screenEvent, image, action };
-
 
 
