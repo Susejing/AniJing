@@ -1357,7 +1357,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.24';
+const VERSION = '0.9.25';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -10396,7 +10396,7 @@ async function traerEmision(dia) {
     if (typeof kino.plugins !== 'object' || !kino.plugins || typeof kino.plugins.call !== 'function') {
       return { emisionDatos: [], emisionError: 'provider_missing' };
     }
-    const r = await kino.plugins.call('anifeed', 'dia', { dia: dia });
+    const r = await kino.plugins.call('anifeedCal', 'dia', { dia: dia });
     const lista = Array.isArray(r) ? r : (r && Array.isArray(r.items) ? r.items : null);
     if (!lista) return { emisionDatos: [], emisionError: 'bad_output' };
     return { emisionDatos: lista.slice(0, 24), emisionError: false };
