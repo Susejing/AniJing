@@ -1357,7 +1357,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.23';
+const VERSION = '0.9.24';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -10422,6 +10422,11 @@ function cuerpoEmision(state, cuerpo) {
     if (state.emisionError === 'provider_missing') {
       cuerpo.push({ type: 'emptyState', title: 'Falta el hermano AniFeed', text: 'El calendario de emisión viene del plugin AniFeed (Susejing/kino-anifeed). Instálalo y esta pestaña cobra vida.', icon: 'calendar' });
       cuerpo.push({ type: 'Button', labelText: 'Instalar AniFeed', onPressed: 'instalarAnifeed', alignSelf: 'center' });
+    } else if (state.emisionError === 'not_declared') {
+      /* El AniFeed instalado es viejo: la puerta «emision» nació en la
+       * 0.4.0 y ese aviso casi siempre es eso, no la conexión. */
+      cuerpo.push({ type: 'emptyState', title: 'AniFeed necesita actualización', text: 'El calendario es nuevo: el AniFeed instalado (Susejing/kino-anifeed) no lo trae todavía. Actualízalo a la 0.4.0 o más y toca Reintentar.', icon: 'calendar' });
+      cuerpo.push({ type: 'Button', labelText: 'Reintentar', onPressed: 'recargarEmision', alignSelf: 'center' });
     } else {
       cuerpo.push({ type: 'emptyState', title: 'Emisión no disponible', text: 'AniFeed no respondió (aviso ' + String(state.emisionError) + '). Revisa tu conexión y vuelve a probar.', icon: 'warning' });
       cuerpo.push({ type: 'Button', labelText: 'Reintentar', onPressed: 'recargarEmision', alignSelf: 'center' });
@@ -10608,12 +10613,12 @@ async function screen(arg) {
            * cero. El Card flush de Kino lleva el tap y el título
            * vive al pie con su aire. */
           type: 'Card', flush: true,
+
           /* v0.6.20 «El pasaporte del título»: el go de un título
            * que no es titleCard del lienzo viaja con sus cuatro
            * señas (ref, kind, id, title) — la regla de ui.md; con
            * solo ref y kind Kino contesta «No se pudo abrir este
            * título», como el teléfono confesó de la 0.6.19. */
-
           onTap: { go: { title: {
             ref: String(it.ref || ''),
             kind: it.kind === 'movie' ? 'movie' : 'series',
