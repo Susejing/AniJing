@@ -1357,7 +1357,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.25';
+const VERSION = '0.9.26';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -10408,16 +10408,40 @@ async function traerEmision(dia) {
 function cuerpoEmision(state, cuerpo) {
   const dia = Math.max(0, Math.min(6, Math.floor(Number(state.emisionDia) || 0)));
   const NOMBRES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
-  const hoyDia = new Date().getDay();
-  const etiquetas = [];
-  for (let i = 0; i < 7; i++) {
-    if (i === 0) etiquetas.push('Hoy');
-    else if (i === 1) etiquetas.push('Mañana');
-    else { const n = NOMBRES[(hoyDia + i) % 7]; etiquetas.push(n.charAt(0).toUpperCase() + n.slice(1)); }
-  }
+  const CORTOS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const base = new Date();
+  const diaFecha = new Date(base.getTime() + dia * 86400000);
   cuerpo.push({ type: 'Text', text: 'Emisión de anime', textEn: 'Anime schedule', style: 'h3' });
   cuerpo.push({ type: 'Text', text: 'Qué se emite cada día y a qué hora, por AniFeed (AniList).', textEn: 'What airs each day and when, by AniFeed (AniList).', style: 'caption' });
-  cuerpo.push({ type: 'TabBar', tabs: etiquetas.map((t, i) => ({ id: String(i), label: t })), value: String(dia), onChanged: 'emisionDia', divider: false });
+  /* Selector tipo calendario: una fila de tarjetas de día (Hoy 4, Sáb 5, …),
+   * hoy resaltado, como en las apps de anime de referencia. */
+  const dias = [];
+  for (let i = 0; i < 7; i++) {
+    const f = new Date(base.getTime() + i * 86400000);
+    dias.push({
+      type: 'Card', variant: 'outlined', selected: i === dia,
+      onTap: { event: 'emisionDia', arg: String(i) },
+      flex: 1, padding: 10,
+      children: [{
+        type: 'Column', gap: 2, crossAxisAlignment: 'center',
+        children: [
+          { type: 'Text', text: i === 0 ? 'Hoy' : CORTOS[f.getDay()], textEn: i === 0 ? 'Today' : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][f.getDay()], style: 'caption' },
+          { type: 'Text', text: String(f.getDate()) }
+        ]
+      }]
+    });
+  }
+  cuerpo.push({ type: 'Row', gap: 4, children: dias });
+  /* Encabezado del día: «Viernes 4 de diciembre» y, a la derecha, cuántas emisiones trae. */
+  const nombreDia = NOMBRES[diaFecha.getDay()].charAt(0).toUpperCase() + NOMBRES[diaFecha.getDay()].slice(1);
+  const encabezadoDia = { type: 'Row', mainAxisAlignment: 'spaceBetween', crossAxisAlignment: 'center', children: [
+    { type: 'Text', text: nombreDia + ' ' + diaFecha.getDate() + ' de ' + MESES[diaFecha.getMonth()] }
+  ] };
+  if (Array.isArray(state.emisionDatos)) {
+    encabezadoDia.children.push({ type: 'Text', text: state.emisionDatos.length + (state.emisionDatos.length === 1 ? ' emisión' : ' emisiones'), style: 'caption' });
+  }
+  cuerpo.push(encabezadoDia);
   if (state.emisionError) {
     if (state.emisionError === 'provider_missing') {
       cuerpo.push({ type: 'emptyState', title: 'Falta el hermano AniFeed', text: 'El calendario de emisión viene del plugin AniFeed (Susejing/kino-anifeed). Instálalo y esta pestaña cobra vida.', icon: 'calendar' });
@@ -10589,6 +10613,7 @@ async function screen(arg) {
        * el patrón del posterCard de MangaTrack, probado en el
        * teléfono con la 0.9.83, donde los headers ya viven.
        * v0.6.20 «El pasaporte del título»: un Card pintado a mano
+
        * no es un titleCard del lienzo, así que su go.title necesita
        * las cuatro señas (ref, kind, id, title) — sin ellas el
        * toque muere con «No se pudo abrir este título». */
@@ -10613,7 +10638,6 @@ async function screen(arg) {
            * cero. El Card flush de Kino lleva el tap y el título
            * vive al pie con su aire. */
           type: 'Card', flush: true,
-
           /* v0.6.20 «El pasaporte del título»: el go de un título
            * que no es titleCard del lienzo viaja con sus cuatro
            * señas (ref, kind, id, title) — la regla de ui.md; con
