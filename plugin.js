@@ -9619,40 +9619,45 @@ async function home() {
 async function homeUnaVez() {
   const enCasa = casaDe();
   if (enCasa) { log('home: servida de la despensa de casa (' + enCasa.length + ' filas)'); return enCasa; }
-  const fuentes = Object.values(FUENTES);
+  const todas = Object.values(FUENTES);
   const errores = [];
-  /* v0.9.0 «LA CAMPANA PARA TODOS»: las tardonas (otakustv.net con el
-   * DNS muerto en el teléfono cuelga MÁS del timeoutMs) se omiten con
-   * su traza y el home viaja con lo que llegó — Kino le da 20 s al
-   * home y una instalación nueva, sin despensa, quedaba «El Inicio de
-   * AniJing no cargó» SIEMPRE.
-   * v0.9.14 «Campanas más tempranas»: el Registro del 08:41 (0.9.13)
-   * mostró el cuadro completo: campana total a los 15 s (que de noche
-   * suena a los 17-18: los ticitos de sueño llegan tarde) y AUN ASÍ
-   * Kino mató el home a los 20 («home didn't answer in 20000 ms», tres
-   * veces). La respuesta a los 15 s no alcanza: campana por fuente a
-   * los 9 s y total a los 12 s, el home contesta con 8 s de margen.
-   * v0.9.15 «EL REZAGO DE 8 S»: el Registro del 09:16 (0.9.14) midió
-   * la verdad completa: la campana de 9 s sonó a los 10 s REALES (los
-   * ticitos de sueño son puntuales) y la de 12 s a los 12 s REALES,
-   * o sea que el home RESOLVIÓ a los 12 s… y Kino lo mató a los 20
-   * igual («timeout» a las 09:16:46 y 09:20:42, SIEMPRE ~8 s después
-   * de nuestra respuesta). Entre que el home resuelve y que Kino lo
-   * recibe hay un rezago de ~8 s (la ráfaga de 14 portadas en paralelo
-   * sigue chupando el teléfono). Cura: campana por fuente a los 6 s y
-   * total a los 8 s: la respuesta sale a los ~8 s reales y con el
-   * rezago llega a los ~16 s, 4 s antes de la guillotina. Las fuentes
-   * que pierden la campana quedan en la despensa de casa para la
-   * próxima apertura (vida corta), que sirve al instante. */
+  /* v0.9.27 «POR OLAS»: el Monitor del teléfono siguió contando TIMEOUT
+   * de home a lo grande (7.3k eventos / 7 días) pese a las campanas de
+   * 6 s y 7 s. La causa que quedó de pie: la RÁFAGA de 14 portadas en
+   * paralelo chupa el teléfono y siembra ~8 s de rezago ENTRE que el
+   * home resuelve y que Kino recibe. Ahora el arranque en frío va POR
+   * OLAS: la primera ola (5 fuentes de confianza) es la única que se
+   * pregunta con campanas y la única que responde; la segunda ola NO se
+   * espera — duerme 9 s (cuando el home ya salió y la ráfaga se apagó),
+   * pregunta a las demás y su cosecha entra a la despensa por fuente
+   * (casaSumaOla), así la próxima apertura nace más llena. Las campanas
+   * y el honesto «ninguna fuente respondió» quedan igual. */
+  const PRIMERA_OLA = ['av1', 'mc', 'lat', 'ayt', 'eas'];
+  const primera = todas.filter((f) => PRIMERA_OLA.indexOf(f.id) >= 0);
+  const segunda = todas.filter((f) => PRIMERA_OLA.indexOf(f.id) < 0);
   const campana = campanaReloj(6000);
-  /* v0.9.19: total a los 7 s (era 8): el Registro 23:06 mostró el home
-   * único muriendo por ~1-2 s ante los 20 de Kino; cada segundo que
-   * sobra antes del rezago cuenta. Las fuentes que pierden la campana
-   * llenan la despensa para la próxima apertura. */
   const campanaTotal = campanaReloj(7000);
   let tardonas = 0;
-  const rtas = fuentes.map(() => null);
-  const todo = Promise.all(fuentes.map(async (f, i) => {
+  const rtas = todas.map(() => null);
+  const indice = {};
+  for (let i = 0; i < todas.length; i++) indice[todas[i].id] = i;
+  const filasDe = (rta) => (rta || []).map((fila) => Object.assign({}, fila, { title: tituloContado(fila.title, Array.isArray(fila.items) ? fila.items.length : 0) }));
+
+  /* LA SEGUNDA OLA NO SE ESPERA: duerme 9 s (DESPUÉS de que el home
+   * respondió y la ráfaga se apagó), pregunta a las demás y cada
+   * cosecha suma a la despensa (colgadero de catch: ningún rechazo
+   * queda huérfano). */
+  const olaDos = (async () => {
+    try { if (kino && typeof kino.sleep === 'function') await kino.sleep(9000); } catch (eS) {}
+    for (const f of segunda) {
+      f.portada(true).then((rta) => {
+        if (rta && rta.length) casaSumaOla(f.id, filasDe(rta));
+      }).catch((eP) => { log('ola 2 falló en ' + f.id, (eP && eP.message) || String(eP)); });
+    }
+  })();
+  olaDos.catch(() => {});
+
+  const todo = Promise.all(primera.map(async (f) => {
     /* v0.9.15: mismo colgadero de catch que en «todas»: la portada que
      * la campana abandona NO queda con su rechazo huérfano. */
     const oficio = f.portada(true).catch((eP) => {
@@ -9666,7 +9671,7 @@ async function homeUnaVez() {
         ? await Promise.race([oficio, campana.then(() => { taras = true; return null; })])
         : await oficio;
       if (taras) { tardonas++; log('home con reloj: ' + f.id + ' no llegó (lenta)'); return; }
-      rtas[i] = rta;
+      rtas[indice[f.id]] = rta;
     } catch (e) {
       log('portada falló en ' + f.id, (e && e.message) || String(e));
       errores.push(e);
@@ -9674,12 +9679,12 @@ async function homeUnaVez() {
   }));
   if (campanaTotal) {
     const tarde = await Promise.race([todo, campanaTotal.then(() => { log('home: campana total a los 7 s (algo siguió colgado)'); return 'tarde'; })]);
-    if (tarde === 'tarde') tardonas += rtas.filter((r) => r === null).length;
+    if (tarde === 'tarde') tardonas += primera.length - primera.filter((f) => rtas[indice[f.id]]).length;
   } else {
     await todo;
   }
   const filas = [];
-  for (let i = 0; i < fuentes.length; i++) {
+  for (let i = 0; i < todas.length; i++) {
     /* v0.8.0: los contadores también en el home nativo de Kino. */
     if (rtas[i]) for (const fila of rtas[i]) filas.push(Object.assign({}, fila, { title: tituloContado(fila.title, Array.isArray(fila.items) ? fila.items.length : 0) }));
   }
@@ -9701,6 +9706,27 @@ async function homeUnaVez() {
   return filas;
 }
 
+/* v0.9.27 «LA COSECHA DE LA SEGUNDA OLA»: suma a la despensa SIN pisar
+ * lo que ya había. Solo escribe si YA existe el retrato de la primera
+ * ola (nunca crea la despensa ella sola). Cada fila se marca con su
+ * fuente (_ola) para que un reintento de la misma fuente reemplace en
+ * vez de duplicar. */
+function casaSumaOla(fuenteId, filasOla) {
+  try {
+    if (!fuenteId || !Array.isArray(filasOla) || !filasOla.length) return;
+    const llave = 'ajCasa:' + VERSION;
+    const d = kino.storage.get(llave);
+    if (!d || !Array.isArray(d.filas) || !d.filas.length) return;
+    const previas = d.filas.filter((f) => f && f._ola !== fuenteId && formaFilaSana(f));
+    const nuevas = filasOla.map((f) => Object.assign({}, f, { _ola: fuenteId }));
+    const total = previas.concat(nuevas);
+    const p = JSON.stringify(total);
+    if (p && p.length <= 48000) {
+      kino.storage.set(llave, { t: d.t, filas: total, vida: d.vida, llave: VERSION });
+      log('ola 2: +' + nuevas.length + ' filas de ' + fuenteId + ' a la despensa (' + total.length + ' en total)');
+    }
+  } catch (eO) {}
+}
 async function browse(ref, cursor) {
   for (const f of Object.values(FUENTES)) {
     const hoja = await f.hoja(ref, cursor);
