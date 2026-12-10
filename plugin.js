@@ -1,6 +1,14 @@
 // AniJing — anime puro para Kino: catálogo, búsqueda, fichas, episodios y reproducción
 // desde AnimeAV1, MonosChinos y LataAnime, con extractores para todos sus servidores.
 // Repositorio: https://github.com/Susejing/AniJing
+// v0.9.28 «LAS SEIS SILLAS + MODO TV»: la guía de Kino confiesa que solo
+// deja 6 peticiones EN VUELO — el fan-out de traer() ahora hace fila
+// ordenada de a 6; la pantalla «Todas» va por olas (1ª ola responde con
+// campana de 8 s, la 2ª duerme 9 s y su cosecha suma a la bodega con
+// pantallaSumaOla); y kino.device === 'tv' estrena Modo TV: primera ola
+// de 3 fuentes, hasta 12 tarjetas por riel y avisos que hablan de mando.
+// La VERSION interna vuelve a viajar con el manifiesto (la 0.9.27 quedó
+// en 0.9.26 adentro).
 // v0.9.20 «LA INTERFAZ DE BILIBILI»: la pantalla deja su AppBar (la barra nativa de
 // Kino ya está y la nuestra quedaba repetida), gana pestañas abajo (Inicio / Fuentes)
 // y el selector de fuente vive en su propia pestaña; la lupa y el selector pasan a
@@ -1357,7 +1365,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.26';
+const VERSION = '0.9.28';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -1366,6 +1374,26 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const FETCH_MS = 10000;
 const MAX_ITEMS = 40;
 const FILAS_EN_PARALELO = 4;
+
+/* v0.9.28 «LAS SEIS SILLAS + MODO TV»: la guía de Kino confiesa el tope
+ * verdadero: solo 6 peticiones EN VUELO a la vez (lo demás hace fila).
+ * Las ráfagas de 14-31 peticiones que armaban home, pantalla «Todas» y
+ * búsqueda competían por esas 6 sillas en desorden: las últimas
+ * esperaban 4-5 tandas, la campana cortaba antes de que llegaran y de
+ * ahí los TIMEOUT del Monitor (6.1k home, 751 search) y las TV box
+ * que Kino desactiva a los 3 timeouts seguidos. Ahora:
+ * (1) SILLAS: todo el fan-out que pasa por traer() hace fila ordenada
+ *     de a 6 (FIFO); las 12 llamadas DIRECTAS de resolve/episodios/
+ *     imagen quedan fuera (son la pista urgente, de a 1-2 por vez).
+ * (2) MODO TV: kino.device === 'tv' (guía: usarlo para lo que de
+ *     verdad cambia en una TV box) reduce la primera ola a 3 fuentes,
+ *     recorta tarjetas por riel y dice «mando» en vez de «desliza».
+ * (3) La pantalla propia «Todas» va POR OLAS como el home de la
+ *     0.9.27: primera ola responde, la segunda duerme 9 s y su
+ *     cosecha suma a la bodega con pantallaSumaOla (nunca la crea).
+ * (4) La constante VERSION vuelve a viajar con el manifiesto (la
+ *     0.9.27 publicó manifiesto 0.9.27 con VERSION interna 0.9.26:
+ *     las llaves de bodega y el rótulo quedaron corridos). */
 const MIME_HLS = 'application/vnd.apple.mpegurl';
 
 /* ---------- utilidades ---------- */
@@ -1506,6 +1534,25 @@ function jaraRondaReset() {
   jaraRondaFracasoHasta = 0;
 }
 
+/* v0.9.28 «LAS SEIS SILLAS»: cola FIFO de a 6 peticiones en vuelo,
+ * exactamente el tope de Kino. Todo el fan-out (portadas, búsqueda,
+ * datos de AnimeAV1) pasa por traer(); los caminos de resolve,
+ * episodios e imagen usan kino.fetch directo y NO hacen fila: son la
+ * pista urgente y van de a 1-2 por vez. Sin sleep: la cola vive de
+ * promesas y funciona en cualquier Kino. */
+const SILLAS = 6;
+let sillasOcupadas = 0;
+const sillasFila = [];
+function sillasTomar() {
+  if (sillasOcupadas < SILLAS) { sillasOcupadas++; return null; }
+  return new Promise(function (res) { sillasFila.push(res); });
+}
+function sillasSoltar() {
+  const prox = sillasFila.shift();
+  if (prox) { try { prox(); } catch (eS0) {} return; }
+  if (sillasOcupadas > 0) sillasOcupadas--;
+}
+
 async function traer(url, opciones) {
   if (Date.now() < topePausaHasta) {
     return { ok: false, status: 0, url: url, text: '', error: new Error('AniJing en pausa: Kino rechazó por tope de 60 peticiones de la llamada, espera unos segundos') };
@@ -1535,7 +1582,14 @@ async function traer(url, opciones) {
     cabeceras['Content-Type'] = 'application/json';
   }
   try {
-    const r = await kino.fetch(url, opts);
+    /* v0.9.28: silla antes de pedir; la silla se suelta SIEMPRE, el
+     * fetch salga bien o reviente. */
+    const turno = sillasTomar();
+    if (turno) await turno;
+    let r;
+    try {
+      r = await kino.fetch(url, opts);
+    } finally { sillasSoltar(); }
     const bien = !!(r && r.ok);
     /* v0.6.10 «El 404 mentiroso»: AnimeJara sirve sus páginas de
      * episodio con estado 404 y todo el contenido adentro; con
@@ -9542,7 +9596,7 @@ async function search(query) {
   }
   /* v0.9.17: cacheamos AUNQUE Kino no llegue a entregar: el
    * reintentar sale de la despensa al instante. */
-  const salidaFinal = salida.slice(0, MAX_ITEMS);
+  const salidaFinal = salida.slice(0, esTv() ? 30 : MAX_ITEMS);
   try {
     const pb = JSON.stringify(salidaFinal);
     if (pb && pb.length <= 48000 && salidaFinal.length) kino.storage.set(llaveBus, { t: Date.now(), filas: salidaFinal });
@@ -9632,7 +9686,7 @@ async function homeUnaVez() {
    * pregunta a las demás y su cosecha entra a la despensa por fuente
    * (casaSumaOla), así la próxima apertura nace más llena. Las campanas
    * y el honesto «ninguna fuente respondió» quedan igual. */
-  const PRIMERA_OLA = ['av1', 'mc', 'lat', 'ayt', 'eas'];
+  const PRIMERA_OLA = esTv() ? ['av1', 'mc', 'lat'] : ['av1', 'mc', 'lat', 'ayt', 'eas'];
   const primera = todas.filter((f) => PRIMERA_OLA.indexOf(f.id) >= 0);
   const segunda = todas.filter((f) => PRIMERA_OLA.indexOf(f.id) < 0);
   const campana = campanaReloj(6000);
@@ -9726,6 +9780,44 @@ function casaSumaOla(fuenteId, filasOla) {
       log('ola 2: +' + nuevas.length + ' filas de ' + fuenteId + ' a la despensa (' + total.length + ' en total)');
     }
   } catch (eO) {}
+}
+/* v0.9.28 «LA COSECHA DE LA OLA 2 EN LA PANTALLA»: suma las filas de
+ * una fuente rezagada a la bodega de la pantalla «todas» SIN pisar lo
+ * que ya había y SIN crear la bodega ella sola (guard: si no existe el
+ * retrato de la primera ola, no escribe). Cada fila nueva entra con su
+ * campo fuente (reemplaza lo viejo de esa fuente, no duplica), los
+ * campos del retrato (hero, heroes, sigues) se heredan y la fuente que
+ * llegó sale de ola2. Si no cabe en el presupuesto de estado, se
+ * recorta el ancho de las filas nuevas (12 → 8 → 4) y si aún así no
+ * cabe, se deja como estaba. */
+function pantallaSumaOla(fkey, fuenteId, filasOla, f) {
+  try {
+    if (!fkey || !fuenteId || !Array.isArray(filasOla) || !filasOla.length) return;
+    const llave = 'ajPantalla:' + VERSION + ':' + fkey;
+    const g = formaDePantalla(kino.storage.get(llave));
+    if (!g || !g.datos || !Array.isArray(g.datos.filas) || !g.datos.filas.length) return;
+    const nucleo = NUCLEO_TODAS[fuenteId];
+    const nuevas = filasOla
+      .filter((fila) => fila && fila.id && (!nucleo || nucleo.indexOf(fila.id) >= 0))
+      .map((fila) => ({ id: fila.id, title: sinSufijoFuente(fila.title, f && f.etiqueta), ref: fila.ref || null, fuente: fuenteId, items: fila.items || [] }));
+    if (!nuevas.length) return;
+    const previas = g.datos.filas.filter((x) => x && x.fuente !== fuenteId && formaFilaSana(x));
+    const heredar = { hero: g.datos.hero, heroes: g.datos.heroes, ausentes: (g.datos.ausentes || []).filter((a) => String(a).split(' ')[0] !== fuenteId), sigues: g.datos.sigues, ola2: (g.datos.ola2 || []).filter((x) => x !== fuenteId) };
+    let guardado = false;
+    for (const por of [12, 8, 4]) {
+      const total = previas.concat(nuevas.map((fila) => Object.assign({}, fila, { items: (fila.items || []).slice(0, por) })));
+      const datos = { filas: total, hero: heredar.hero, heroes: heredar.heroes, ausentes: heredar.ausentes, sigues: heredar.sigues, ola2: heredar.ola2 };
+      let p = null;
+      try { p = JSON.stringify(datos); } catch (eJ9) { p = null; }
+      if (p && p.length <= 55000) {
+        kino.storage.set(llave, { t: g.t, datos: datos, vida: g.vida, llave: VERSION });
+        log('ola 2 de pantalla: +' + nuevas.length + ' filas de ' + fuenteId + ' a la bodega «' + fkey + '» (' + total.length + ' filas, ' + por + ' por riel)');
+        guardado = true;
+        break;
+      }
+    }
+    if (!guardado) log('ola 2 de pantalla: ' + fuenteId + ' no cupo en el presupuesto de estado');
+  } catch (eO2) {}
 }
 async function browse(ref, cursor) {
   for (const f of Object.values(FUENTES)) {
@@ -10141,6 +10233,7 @@ function formaDePantalla(g) {
   }
   if (d.ausentes !== undefined && !Array.isArray(d.ausentes)) return null;
   if (d.sigues !== undefined && !Array.isArray(d.sigues)) return null;
+  if (d.ola2 !== undefined && !Array.isArray(d.ola2)) return null;
   return g;
 }
 function viviendasDe(clave) {
@@ -10170,6 +10263,15 @@ function bodegaGuardada(fkey, datos, vida) {
  * extraída para que home() y search() la corran también (la pantalla
  * «Todas» la usaba sola desde la 0.6.98). Sin sleep (un Kino que no
  * la traiga) no hay campana: el viejo camino, esperar a todas. */
+/* v0.9.28 «MODO TV»: la guía de Kino lo pide así — kino.device es
+ * 'tv' o 'phone' (undefined en un Kino viejo: cualquier cosa que no
+ * sea 'tv' es teléfono). Una TV box tiene menos red y menos músculo:
+ * primera ola más chica, menos tarjetas por riel y avisos que hablan
+ * de mando. */
+function esTv() {
+  try { return !!(kino && kino.device === 'tv'); } catch (eT) { return false; }
+}
+
 function campanaReloj(ms) {
   if (!(kino && typeof kino.sleep === 'function')) return null;
   return (async () => {
@@ -10214,15 +10316,22 @@ async function cargarPantalla(fuente, saltarCache) {
   let filas = [];
   let ausentes = [];
   if (fuente === 'todas') {
+    /* v0.9.28 «LA PANTALLA POR OLAS»: la 0.9.27 curó el home de Kino
+     * pero esta pantalla (la que más se abre) seguía preguntando a las
+     * 14 fuentes a la vez: 31 peticiones peleando por 6 sillas. Ahora
+     * igual que el home: la PRIMERA ola (5 fuentes de confianza, 3 en
+     * TV) es la única que se espera con campana de 8 s; la SEGUNDA
+     * duerme 9 s (la pantalla ya respondió) y su cosecha suma a la
+     * bodega con pantallaSumaOla — la próxima apertura nace más llena.
+     * v0.6.98: las que no llegaron a la primera ola quedan en
+     * ausentes (el botón las re-arma). SIN sleep: el viejo camino,
+     * esperar a todas, INTACTO (sin ola 2 ni campana). */
     const fuentes = Object.values(FUENTES);
-    /* v0.6.98 «EL RELOJ DE LA JORNADA»: a los 10 s suena la campana y
-     * cada fuente responde lo que tenga; las que no llegaron quedan en
-     * ausentes (el estado las marca y el botón las re-arma).
-     * v0.9.0: la campana vive en campanaReloj (compartida con home y
-     * search). SIN sleep (un Kino que no la traiga): el viejo camino,
-     * esperar a todas, INTACTO (la campana nunca suena). */
-    const campana = campanaReloj(10000);
-    const oficios = await Promise.all(fuentes.map(async (f) => {
+    const PRIMERA_OLA_P = esTv() ? ['av1', 'mc', 'lat'] : ['av1', 'mc', 'lat', 'ayt', 'eas'];
+    const primera = fuentes.filter((f) => PRIMERA_OLA_P.indexOf(f.id) >= 0);
+    const segunda = fuentes.filter((f) => PRIMERA_OLA_P.indexOf(f.id) < 0);
+    const campana = campanaReloj(8000);
+    const oficios = await Promise.all(primera.map(async (f) => {
       /* v0.9.15: el rechazo de una portada que la campana abandonó no
        * queda huérfano: se le cuelga el catch desde el inicio (el banco
        * lo sentenció: BeatZ rechazó tras el corte y el rechazo suelto
@@ -10242,8 +10351,8 @@ async function cargarPantalla(fuente, saltarCache) {
         return { filas: null, taras: false };
       }
     }));
-    for (let i = 0; i < fuentes.length; i++) {
-      const f = fuentes[i];
+    for (let i = 0; i < primera.length; i++) {
+      const f = primera[i];
       const rta = oficios[i] && oficios[i].filas;
       if (!rta) { ausentes.push(oficios[i] && oficios[i].taras ? f.id + ' (lenta)' : f.id); continue; }
       for (const fila of rta) {
@@ -10258,7 +10367,20 @@ async function cargarPantalla(fuente, saltarCache) {
         });
       }
     }
+    /* LA SEGUNDA OLA NO SE ESPERA: duerme 9 s y pregunta a las demás;
+     * cada cosecha suma a la bodega (colgadero de catch: ningún
+     * rechazo queda huérfano). Sin sleep no hay ola 2. */
+    var pantallaOla2 = campana ? segunda.map((f) => f.id) : [];
+    if (campana) (async () => {
+      try { await kino.sleep(9000); } catch (eS2) {}
+      for (const f of segunda) {
+        f.portada(true).then((rta) => {
+          if (rta && rta.length) pantallaSumaOla('todas', f.id, rta, f);
+        }).catch((eP) => { log('ola 2 de pantalla falló en ' + f.id, (eP && eP.message) || String(eP)); });
+      }
+    })().catch(() => {});
     if (ausentes.length) log('pantalla «todas» con reloj: no llegaron ' + ausentes.join(', '));
+    if (pantallaOla2.length) log('pantalla «todas»: la ola 2 trae ' + pantallaOla2.join(', '));
     if (!filas.length) {
       throw kino.error('unavailable', 'ninguna fuente armó la portada', {
         userMessage: 'Ninguna fuente respondió. Revisa tu conexión o inténtalo en un rato.'
@@ -10295,7 +10417,7 @@ async function cargarPantalla(fuente, saltarCache) {
    * presupuesto manda y degrada solo, igual que siempre. */
   const siguesPara = siguesPantalla(fuente === 'todas' ? null : fuente);
   let datos = null;
-  const anchos = [16, 12, 8, 6, 4];
+  const anchos = esTv() ? [12, 8, 6, 4] : [16, 12, 8, 6, 4];
   for (let ia = 0; ia < anchos.length; ia++) {
     const porRiel = anchos[ia];
     const fuera = [];
@@ -10319,6 +10441,7 @@ async function cargarPantalla(fuente, saltarCache) {
       fuera.push({ id: fila.id, title: tituloContado(fila.title, items.length), ref: fila.ref || null, fuente: fila.fuente || '', items: items });
     }
     datos = { filas: fuera, hero: hero, heroes: heroes, ausentes: ausentes, sigues: siguesPara };
+    if (Array.isArray(pantallaOla2) && pantallaOla2.length) datos.ola2 = pantallaOla2;
     let peso = 0;
     try { peso = JSON.stringify(datos).length; } catch (eJ) { peso = 0; }
     if (peso <= 55000) break;
@@ -10408,7 +10531,7 @@ function cuerpoNoticias(state, cuerpo) {
     };
     if (n.imagen && String(n.imagen).indexOf('https://') === 0) card.children.push({ type: 'Image', url: String(n.imagen), aspect: '16:9' });
     if (texto) card.children.push({ type: 'Text', text: texto });
-    if (n.enlace) card.children.push({ type: 'Text', text: 'Toca la tarjeta para leerla en el navegador ↗', style: 'caption' });
+    if (n.enlace) card.children.push({ type: 'Text', text: esTv() ? 'Pulsa OK en la tarjeta para leerla en el navegador ↗' : 'Toca la tarjeta para leerla en el navegador ↗', textEn: esTv() ? 'Press OK on the card to read it in the browser ↗' : 'Tap the card to read it in the browser ↗', style: 'caption' });
     cuerpo.push(card);
   }
   cuerpo.push({ type: 'Text', text: 'Noticias por AniFeed · MyAnimeList News', textEn: 'News by AniFeed · MyAnimeList News', style: 'caption' });
@@ -10578,7 +10701,9 @@ async function screen(arg) {
       heroNodo.buttons = [{ type: 'ElevatedButton', labelText: 'Ver la serie', onPressed: { go: { title: { ref: hero.ref, kind: 'series', id: String(hero.id || hero.ref), title: String(hero.title || '') } } } }];
       cuerpo.push(heroNodo);
       if (heroLista.length > 1) {
-        cuerpo.push({ type: 'Text', text: 'Desliza la vitrina para otro destacado · ' + (heroIdxSafe + 1) + ' de ' + heroLista.length, textEn: 'Swipe the showcase for another featured · ' + (heroIdxSafe + 1) + ' of ' + heroLista.length, style: 'caption' });
+        cuerpo.push(esTv()
+          ? { type: 'Text', text: 'Con Izquierda y Derecha del mando cambias de destacado · ' + (heroIdxSafe + 1) + ' de ' + heroLista.length, textEn: 'Use Left and Right on the remote to change the featured · ' + (heroIdxSafe + 1) + ' of ' + heroLista.length, style: 'caption' }
+          : { type: 'Text', text: 'Desliza la vitrina para otro destacado · ' + (heroIdxSafe + 1) + ' de ' + heroLista.length, textEn: 'Swipe the showcase for another featured · ' + (heroIdxSafe + 1) + ' of ' + heroLista.length, style: 'caption' });
       }
     }
     /* v0.7.0 «SIGUE POR AQUÍ»: el riel de lo anotado, arriba de las
@@ -10751,8 +10876,13 @@ async function screen(arg) {
     /* v0.6.98 «EL RELOJ DE LA JORNADA»: los que no llegaron viajan en
      * el estado con su marca; el re-arma no sirve bodega. */
     if (Array.isArray(state.ausentes) && state.ausentes.length) {
-      cuerpo.push({ type: 'Text', text: 'El reloj de «Todas» cortó a los 10 s y no llegaron: ' + state.ausentes.join(', ') + '.', textEn: 'The «All» clock cut at 10 s and some sources missed it: ' + state.ausentes.join(', ') + '.', style: 'caption' });
+      cuerpo.push({ type: 'Text', text: 'El reloj cortó y no llegaron: ' + state.ausentes.join(', ') + '.', textEn: 'The clock cut and some sources missed it: ' + state.ausentes.join(', ') + '.', style: 'caption' });
       cuerpo.push({ type: 'TextButton', labelText: 'Traer las que faltan', labelTextEn: 'Retry the missing sources', onPressed: 'rearmarTodas', alignSelf: 'center' });
+    }
+    /* v0.9.28: las de la segunda ola no fallaron — van en camino y su
+     * cosecha entra sola a la bodega; el aviso solo lo nombra. */
+    if (Array.isArray(state.ola2) && state.ola2.length) {
+      cuerpo.push({ type: 'Text', text: 'Más fuentes llegan en un momento: ' + state.ola2.join(', ') + ' (vuelve a abrir AniJing para verlas).', textEn: 'More sources arrive in a moment: ' + state.ola2.join(', ') + ' (open AniJing again to see them).', style: 'caption' });
     }
     /* v0.6.70 «La vitrina pulida»: pie con la firma y el «Acerca de» —
      * un AlertDialog declarado en el árbol que el evento 'acerca' abre
@@ -11522,5 +11652,3 @@ async function action(key) {
 }
 
 export { search, home, browse, episodes, details, resolve, screen, screenEvent, image, action };
-
-
