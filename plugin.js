@@ -1364,7 +1364,7 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.29';
+const VERSION = '0.9.30';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -11650,4 +11650,69 @@ async function action(key) {
   return { message: 'Enlace listo: vuelve al episodio y dale Play.' };
 }
 
-export { search, home, browse, episodes, details, resolve, screen, screenEvent, image, action };
+/* v0.9.30 «LA CAMPANA DE ESTRENOS»: el job «avisos» (segundo plano, si lo
+ * enciendes en Ajustes) pregunta a AniFeed (puerta «emision», llamada «dia»)
+ * qué se emite HOY, compara con el último aviso guardado en kino.storage y,
+ * si hay estrenos nuevos, pide a SusejingIA (puerta «ai») una frase de
+ * resumen y toca la campana con kino.notifications.post. Sin IA la campana
+ * sale igual, con la lista plana. Sin favoritos que leer: solo el calendario
+ * público de AniList que ya trae la pestaña Emisión. */
+function ajAvisosTitulo(it) {
+  const tt = it && String(it.titulo || it.title || it.nombre || '').trim();
+  return tt ? tt.slice(0, 80) : '';
+}
+function ajAvisosFirma(lista) {
+  const partes = [];
+  for (let i = 0; i < lista.length; i++) {
+    const it = lista[i] || {};
+    partes.push(ajAvisosTitulo(it) + '#' + String(it.episodio != null ? it.episodio : (it.ep != null ? it.ep : '')) + '#' + String(it.hora || it.time || ''));
+  }
+  return partes.join('|');
+}
+async function job(ctx) {
+  const razon = ctx && ctx.reason ? ctx.reason : 'scheduled';
+  const idJ = ctx && ctx.id ? ctx.id : '';
+  if (idJ && idJ !== 'avisos') return { skip: 'otro_job' };
+  try { if (kino.log) kino.log('avisos: job (' + razon + ')'); } catch (eL) {}
+  if (!kino.notifications || typeof kino.notifications.post !== 'function') return { skip: 'sin_notificaciones' };
+  let lista = [];
+  try {
+    const r = await kino.plugins.call('anifeedCal', 'dia', { dia: 0 });
+    lista = Array.isArray(r) ? r : (r && Array.isArray(r.items) ? r.items : []);
+  } catch (e) {
+    return { skip: 'anifeed:' + String((e && e.code) || e) };
+  }
+  if (!lista.length) return { skip: 'sin_estrenos' };
+  const firma = ajAvisosFirma(lista);
+  const ahora = new Date();
+  const diaClave = ahora.getFullYear() + '-' + (ahora.getMonth() + 1) + '-' + ahora.getDate();
+  let prev = null;
+  try { prev = kino.storage.get('ajAvisos:ultimo'); } catch (eS) { prev = null; }
+  if (prev && prev.dia === diaClave && prev.firma === firma) return { skip: 'ya_avisado' };
+  const distintos = [];
+  for (let i = 0; i < lista.length; i++) { const tt = ajAvisosTitulo(lista[i]); if (tt && distintos.indexOf(tt) < 0) distintos.push(tt); }
+  const vistos = distintos.slice(0, 5);
+  const extra = Math.max(0, distintos.length - vistos.length);
+  let texto = vistos.length
+    ? 'Hoy se estrenan: ' + vistos.join(', ') + (extra > 0 ? ' y ' + extra + ' más.' : '.')
+    : 'Hoy hay estrenos de anime en el calendario.';
+  try {
+    const rs = await kino.plugins.call('sia', 'ask', {
+      prompt: 'Estos animes se estrenan hoy: ' + distintos.slice(0, 10).join(', ') + '. Escribe UNA frase corta en español (máximo 140 caracteres) para una notificación de estrenos de anime de hoy. Solo la frase, sin comillas ni listas.',
+      system: 'Eres un redactor de avisos de anime. Respondes solo la frase pedida, sin markdown.'
+    });
+    const frase = rs && typeof rs.text === 'string' ? rs.text.trim() : '';
+    if (frase && frase.length <= 160) texto = frase;
+  } catch (eIa) {
+    try { if (kino.log) kino.log('avisos: sin resumen IA (' + String((eIa && eIa.code) || eIa) + ')'); } catch (eL2) {}
+  }
+  try {
+    await kino.notifications.post({ id: 'aj-avisos-' + diaClave, title: 'Estrenos de anime de hoy', text: texto.slice(0, 160) });
+  } catch (eN) {
+    return { skip: 'notificar:' + String((eN && eN.code) || eN) };
+  }
+  try { kino.storage.set('ajAvisos:ultimo', { dia: diaClave, firma: firma, ts: Date.now() }); } catch (eS2) {}
+  return { avisado: true, titulos: distintos.length, texto: texto.slice(0, 60) };
+}
+
+export { search, home, browse, episodes, details, resolve, screen, screenEvent, image, action, job };
