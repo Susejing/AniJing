@@ -1,7 +1,7 @@
 {
   "id": "anijing",
   "name": "AniJing",
-  "version": "0.9.29",
+  "version": "0.9.30",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "Anime en español: AnimeAV1, MonosChinos, LataAnime, OtakusTV, AnimeYT, EstrenosAnime, AnimeJara, Anime-JL, MundoDonghua, SeriesDonghua, DonghuaLife, IvAnime, Az-Animex y BeatZ-Anime, con pantalla propia, búsqueda, fichas, episodios y extractores. El anime con la firma de Susejing.",
@@ -244,7 +244,9 @@
     "episodes",
     "resolve",
     "screen",
-    "imageSource"
+    "imageSource",
+    "schedule",
+    "notifications"
   ],
   "screen": {
     "label": "AniJing",
@@ -361,6 +363,13 @@
       ]
     },
     {
+      "key": "avisosOn",
+      "label": "Avisos de estrenos",
+      "hint": "Una campana al día con los estrenos de anime de hoy (calendario de AniFeed, frase de SusejingIA).",
+      "type": "toggle",
+      "default": true
+    },
+    {
       "key": "aduana",
       "type": "section",
       "label": "TeraBox y FireLoad (Az-Animex)"
@@ -410,7 +419,8 @@
     }
   ],
   "recommends": [
-    "Susejing/kino-anifeed"
+    "Susejing/kino-anifeed",
+    "Susejing/SusejingIA"
   ],
   "consumes": {
     "anifeed": {
@@ -425,6 +435,13 @@
       "door": "emision",
       "calls": [
         "dia"
+      ]
+    },
+    "sia": {
+      "repo": "Susejing/SusejingIA",
+      "door": "ai",
+      "calls": [
+        "ask"
       ]
     }
   },
@@ -459,6 +476,24 @@
   ],
   "signature": {
     "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
-    "value": "03bf5f08de82c4d3674c6f3bda6a35058d2b353266e3270797683873b7562e207c532572c3fc9cb895f1e4cd95d8895932ac0db96ce598353380fd85d62c1c04"
-  }
-}
+    "value": "81688495a370ed3e322a4024e3c90d72ea19fd5dd28c10d555d00c2350e8427407241028247e8f26cd3d5437d0c02ea3d82b39a0f8aa5a213afa9304b1bd290f"
+  },
+  "jobs": [
+    {
+      "id": "avisos",
+      "label": {
+        "es": "Avisos de estrenos de hoy",
+        "en": "Today\\u2019s release notices"
+      },
+      "everyMin": 60,
+      "everyOptions": [
+        60,
+        180,
+        360,
+        720
+      ],
+      "runOn": "any",
+      "enabledBy": "avisosOn"
+    }
+  ]
+}\n
