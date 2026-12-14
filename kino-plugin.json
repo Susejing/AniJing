@@ -365,7 +365,7 @@
     {
       "key": "avisosOn",
       "label": "Avisos de estrenos",
-      "hint": "Una campana al día con los estrenos de anime de hoy (calendario de AniFeed, frase de SusejingIA).",
+      "hint": "Una campana al día con los estrenos de anime de hoy, por AniFeed.",
       "type": "toggle",
       "default": true
     },
