@@ -1,7 +1,7 @@
 {
   "id": "anijing",
   "name": "AniJing",
-  "version": "0.9.28",
+  "version": "0.9.29",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "Anime en español: AnimeAV1, MonosChinos, LataAnime, OtakusTV, AnimeYT, EstrenosAnime, AnimeJara, Anime-JL, MundoDonghua, SeriesDonghua, DonghuaLife, IvAnime, Az-Animex y BeatZ-Anime, con pantalla propia, búsqueda, fichas, episodios y extractores. El anime con la firma de Susejing.",
@@ -456,5 +456,9 @@
       },
       "pluginColors": "override"
     }
-  ]
+  ],
+  "signature": {
+    "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
+    "value": "03bf5f08de82c4d3674c6f3bda6a35058d2b353266e3270797683873b7562e207c532572c3fc9cb895f1e4cd95d8895932ac0db96ce598353380fd85d62c1c04"
+  }
 }
