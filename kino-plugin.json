@@ -476,7 +476,7 @@
   ],
   "signature": {
     "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
-    "value": "81688495a370ed3e322a4024e3c90d72ea19fd5dd28c10d555d00c2350e8427407241028247e8f26cd3d5437d0c02ea3d82b39a0f8aa5a213afa9304b1bd290f"
+    "value": "6c1fae56261c0bad02d17e981687c0736a9a6aeebc5a9e3f3ced56d3cd9874c904f159911425f32c186d9a9714ebefd4114a9cf905714719476d852b973e1800"
   },
   "jobs": [
     {
@@ -496,4 +496,4 @@
       "enabledBy": "avisosOn"
     }
   ]
-}\n
+}
