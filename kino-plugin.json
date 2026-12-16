@@ -4,7 +4,7 @@
   "version": "0.9.30",
   "apiVersion": 20,
   "entry": "plugin.js",
-  "description": "Anime en español: AnimeAV1, MonosChinos, LataAnime, OtakusTV, AnimeYT, EstrenosAnime, AnimeJara, Anime-JL, MundoDonghua, SeriesDonghua, DonghuaLife, IvAnime, Az-Animex y BeatZ-Anime, con pantalla propia, búsqueda, fichas, episodios y extractores. El anime con la firma de Susejing.",
+  "description": "Anijing es tu espacio ideal para descubrir, explorar y disfrutar de tus animes favoritos. Accede a un amplio catálogo de contenido desde diferentes fuentes,",
   "author": "Susejing",
   "homepage": "https://github.com/Susejing/AniJing",
   "visualBrowser": true,
