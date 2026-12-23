@@ -1477,7 +1477,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.39';
+const VERSION = '0.9.40';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -10046,16 +10046,13 @@ function nksAbsoluta(u) {
   return BASE_NKS + '/' + t;
 }
 
-/* v0.9.39 «LA PRUEBA DEL SEGMENTO»: el teléfono confesó que el
- * manifiesto ABRE (200 · #EXTM3U · ABIERTO) y Kino aún así muere en
- * los SEGMENTOS (segment_class=media, 502 ×8) — un manifiesto vivo
- * con segmentos muertos NO es un video. La sonda baja un nivel: del
- * m3u8 toma la primera entrada (variante .m3u8 o segmento), resuelve
- * su ruta contra el manifiesto y la ABRE también; solo entonces dice
- * ABIERTO. Si el segmento no sirve, nksApiPlay salta ese server
- * (skip_servers, como el player del sitio) y busca otro que sirva
- * de punta a punta. El Registro gana el m3u8 al desnudo y la URL del
- * segmento: el host dueño del 502 queda a la vista. */
+/* v0.9.40 «MP4 PRIMERO»: el telefono confeso el fallo de la 0.9.39 -
+ * el m3u8 del sitio es un MASTER y sus variantes viven en
+ * /resource/<hash> SIN extension .m3u8: la sonda confundio la
+ * variante con un segmento y dio un ABIERTO falso sin llegar jamas
+ * al video de verdad. Ahora una entrada es PLAYLIST si su CUERPO
+ * trae #EXTM3U y segmento si no: se baja nivel por nivel (max 3)
+ * hasta el segmento real, y ese es el unico que hace ABIERTO. */
 function nksRutaRelativa(base, camino) {
   const t = String(camino || '').trim();
   if (!t) return '';
@@ -10064,24 +10061,6 @@ function nksRutaRelativa(base, camino) {
   const b = String(base || '').split('#')[0].split('?')[0];
   const corte = b.lastIndexOf('/');
   return (corte >= 0 ? b.slice(0, corte) : BASE_NKS) + '/' + t;
-}
-
-async function nksSegmentoSirve(url, proveedor, server) {
-  const etiqueta = 'nks segmento [' + proveedor + (server ? ' · ' + server : '') + ']';
-  try {
-    const r = await traer(url, {
-      maxBytes: 2048,
-      headers: { Referer: BASE_NKS + '/' },
-      timeoutMs: 6000,
-      cuerpoSiempre: true
-    });
-    const bien = !!(r && r.ok);
-    log(etiqueta + ': ' + ((r && r.status) || 'sin estado') + (bien ? ' · ABIERTO' : ' · no abre') + ' · ' + String(url).slice(0, 160));
-    return bien;
-  } catch (e) {
-    log(etiqueta + ': reventó (' + String((e && e.message) || e).slice(0, 60) + ') · ' + String(url).slice(0, 160));
-    return false;
-  }
 }
 
 async function nksVideoSirve(url, tipo, proveedor, server) {
@@ -10104,52 +10083,56 @@ async function nksVideoSirve(url, tipo, proveedor, server) {
     }
     log(etiqueta + ': ' + (r.status || 'sin estado') + (bien ? ' · ABIERTO' : ' · no abre · ' + cuerpo.slice(0, 60).replace(/\s+/g, ' ')));
     if (!bien) return false;
+    if (!esHls && !esDash) return true;
     if (esHls) {
-      /* v0.9.39: el m3u8 al desnudo en el Registro — de qué host son
-       * sus entradas y quién es el dueño del 502 se ve aquí. */
       log('nks m3u8 [' + proveedor + (server ? ' · ' + server : '') + ']: ' + cuerpo.slice(0, 200).replace(/\s+/g, ' '));
       let cuerpoM = cuerpo;
       let urlM = String(url);
-      for (let nivel = 0; nivel < 2; nivel++) {
+      for (let nivel = 0; nivel < 3; nivel++) {
         let entrada = '';
         for (const ln of cuerpoM.split(/\r?\n/)) {
           const t = ln.trim();
           if (t && t.charAt(0) !== '#') { entrada = t; break; }
         }
-        if (!entrada) return true; /* manifiesto válido sin lista visible */
+        if (!entrada) return true; /* manifiesto valido sin lista visible */
         const urlE = nksRutaRelativa(urlM, entrada);
-        if (/\.m3u8(?:[?#]|$)/i.test(urlE)) {
-          const rV = await traer(urlE, {
-            maxBytes: 16384,
-            headers: { Referer: BASE_NKS + '/' },
-            timeoutMs: 6000,
-            cuerpoSiempre: true
-          });
-          if (!rV.ok) {
-            log('nks variante [' + proveedor + (server ? ' · ' + server : '') + ']: ' + (rV.status || 'sin estado') + ' · no abre · ' + String(rV.text || '').slice(0, 60).replace(/\s+/g, ' '));
-            return false;
-          }
-          log('nks variante [' + proveedor + (server ? ' · ' + server : '') + ']: ' + (rV.status || 'sin estado') + ' · ABIERTO · ' + urlE.slice(0, 160));
-          cuerpoM = String(rV.text || '');
+        const rE = await traer(urlE, {
+          maxBytes: 4096,
+          headers: { Referer: BASE_NKS + '/' },
+          timeoutMs: 6000,
+          cuerpoSiempre: true
+        });
+        if (!rE.ok) {
+          log('nks entrada [' + proveedor + (server ? ' · ' + server : '') + ' · nivel ' + (nivel + 1) + ']: ' + (rE.status || 'sin estado') + ' · no abre · ' + urlE.slice(0, 160));
+          return false;
+        }
+        const cuerpoE = String(rE.text || '');
+        if (cuerpoE.indexOf('#EXTM3U') >= 0) {
+          log('nks variante [' + proveedor + (server ? ' · ' + server : '') + ']: ' + (rE.status || 'sin estado') + ' · ABIERTA · ' + urlE.slice(0, 160) + ' · ' + cuerpoE.slice(0, 120).replace(/\s+/g, ' '));
+          cuerpoM = cuerpoE;
           urlM = urlE;
           continue;
         }
-        /* la primera entrada es el segmento: ABRIRLO */
-        return await nksSegmentoSirve(urlE, proveedor, server);
+        /* sin #EXTM3U: esto ya es el SEGMENTO REAL de video */
+        log('nks segmento [' + proveedor + (server ? ' · ' + server : '') + ']: ' + (rE.status || 'sin estado') + ' · ABIERTO · ' + urlE.slice(0, 160));
+        return true;
       }
-      return await nksSegmentoSirve(urlM, proveedor, server);
+      return true;
     }
     if (esDash) {
-      /* dash: si el manifiesto confiesa una URL de medios se abre;
-       * sin candidata a la vista el manifiesto decide (como antes). */
       const m = /(?:media|source|href)\s*=\s*"([^"]+\.(?:m4s|mp4|ts))"/i.exec(cuerpo)
         || /https?:\/\/[^"'\s<>]+\.m4s/i.exec(cuerpo);
-      if (m) return await nksSegmentoSirve(nksRutaRelativa(url, m[1]), proveedor, server);
+      if (m) {
+        const urlE = nksRutaRelativa(url, m[1]);
+        const rE = await traer(urlE, { maxBytes: 2048, headers: { Referer: BASE_NKS + '/' }, timeoutMs: 6000, cuerpoSiempre: true });
+        log('nks segmento [' + proveedor + (server ? ' · ' + server : '') + ']: ' + (rE.status || 'sin estado') + (rE.ok ? ' · ABIERTO' : ' · no abre') + ' · ' + urlE.slice(0, 160));
+        return !!(rE && rE.ok);
+      }
       return true;
     }
     return true;
   } catch (e) {
-    log(etiqueta + ': reventó (' + String((e && e.message) || e).slice(0, 60) + ')');
+    log(etiqueta + ': revento (' + String((e && e.message) || e).slice(0, 60) + ')');
     return false;
   }
 }
@@ -10190,15 +10173,21 @@ async function nksApiPlay(id, num) {
     confesiones.push('sin data-providers' + (posV >= 0 ? ' · tag: ' + html.slice(posV, posV + 220).replace(/\s+/g, ' ') : ' · sin tag <video>'));
     return { url: '', confesiones: confesiones.join(' | ') };
   }
-  /* v0.9.38: como el reproductor del sitio — hasta 3 proveedores, y
-   * si el video no ABRE se salta ese server (skip_servers) y se
-   * reintenta con el mismo proveedor antes de pasar al siguiente;
-   * solo se devuelve un video que pasó la sonda de apertura. */
+  /* v0.9.40 «MP4 PRIMERO»: cuatro rondas ensenaron que el player de
+   * Kino tose con los SEGMENTOS del hls de este sitio aunque el
+   * manifiesto y las variantes sirvan - pero reproduce mp4 directos
+   * con headers todos los dias (voe, wolfstream, mp4upload). La
+   * busqueda recorre los proveedores buscando un MP4 que abra (se
+   * devuelve EN SEGUIDA); el primer hls/dash que pase la sonda queda
+   * de RESPALDO y solo se entrega si NINGUN proveedor trajo mp4.
+   * Si un server no abre se salta con skip_servers, como el player
+   * del sitio. */
   let intentos = 0;
-  for (let i = 0; i < orden.length && i < 3 && intentos < 8; i++) {
+  let respaldo = null;
+  for (let i = 0; i < orden.length && intentos < 9; i++) {
     const proveedor = orden[i];
     const saltos = [];
-    for (let vuelta = 0; vuelta < 3 && intentos < 8; vuelta++) {
+    for (let vuelta = 0; vuelta < 3 && intentos < 9; vuelta++) {
       intentos++;
       let r = null;
       try {
@@ -10209,7 +10198,7 @@ async function nksApiPlay(id, num) {
           cuerpoSiempre: true
         });
       } catch (e) {
-        confesiones.push(proveedor + ' reventó (' + String((e && e.message) || e).slice(0, 60) + ')');
+        confesiones.push(proveedor + ' revento (' + String((e && e.message) || e).slice(0, 60) + ')');
         break;
       }
       const cuerpo = String(r.text || '');
@@ -10224,13 +10213,25 @@ async function nksApiPlay(id, num) {
         break;
       }
       if (!(j && typeof vid === 'string' && vid)) {
-        confesiones.push(proveedor + ' ' + (r.status || 0) + (cuerpo ? ' · ' + cuerpo.slice(0, 60).replace(/\s+/g, ' ') : ' vacío'));
+        confesiones.push(proveedor + ' ' + (r.status || 0) + (cuerpo ? ' · ' + cuerpo.slice(0, 60).replace(/\s+/g, ' ') : ' vacio'));
         break;
       }
       const url = nksAbsoluta(vid);
-      if (await nksVideoSirve(url, tipo || '', proveedor, server)) {
-        log('nks vía directa: video que SÍ abre [proveedor ' + proveedor + ', type ' + (tipo || 'sin type') + (server ? ', ' + server : '') + ']');
-        return { url: url, tipo: tipo || 'mp4', como: proveedor };
+      const esMp4 = tipo === 'mp4' || /\.(?:mp4|webm|mkv|mov)(?:[?#]|$)/i.test(url);
+      if (esMp4) {
+        if (await nksVideoSirve(url, tipo || '', proveedor, server)) {
+          log('nks via directa: MP4 que SI abre [proveedor ' + proveedor + (server ? ', ' + server : '') + '] - una sola pieza al player');
+          return { url: url, tipo: 'mp4', como: proveedor };
+        }
+      } else if (!respaldo) {
+        if (await nksVideoSirve(url, tipo || '', proveedor, server)) {
+          respaldo = { url: url, tipo: tipo || 'hls', como: proveedor };
+          log('nks via directa: ' + (tipo || 'hls') + ' abre, queda de RESPALDO - sigo buscando mp4 [proveedor ' + proveedor + (server ? ', ' + server : '') + ']');
+          break;
+        }
+      } else {
+        confesiones.push(proveedor + ' ' + (tipo || 'hls') + ' (ya hay respaldo)');
+        break;
       }
       confesiones.push((server ? server : proveedor) + ' no abre');
       if (server && saltos.indexOf(server) === -1 && saltos.length < 2) {
@@ -10239,6 +10240,10 @@ async function nksApiPlay(id, num) {
       }
       break;
     }
+  }
+  if (respaldo) {
+    log('nks via directa: sin mp4 entre los proveedores - el respaldo ' + respaldo.tipo + ' [proveedor ' + respaldo.como + ']');
+    return respaldo;
   }
   return { url: '', confesiones: confesiones.join(' | ') };
 }
