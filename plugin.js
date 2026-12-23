@@ -1374,7 +1374,17 @@
  * retrato ANTERIOR de forma sana, se sirve tal cual y la interfaz
  * abre; la próxima apertura trae fresco. El resto va igual: sillas,
  * olas, despensas y el job de avisos de la 0.9.30 intactos. */
-const VERSION = '0.9.31';
+/* v0.9.32 «NEKOSTREAM ENTRA»: nueva fuente NekoStream (el proyecto
+ * de streaming de Zhuchii, sub español con HLS firmado): fichas y
+ * catálogos SSR, búsqueda /es/buscar, pósters /imagenes/<hash> sin
+ * extensión, episodios por <strong> con respaldo en «Episodios
+ * emitidos N», y el video por CAPTURA del navegador oculto (el
+ * reproductor del sitio es 100 % JavaScript y no tiene API). En
+ * «Todas» entra con el núcleo de dos: Top semanal y Populares; lo
+ * demás (películas y tres géneros) vive en su pantalla propia. El
+ * resto del plugin va igual: sillas, olas, despensas, campanas y el
+ * job de avisos de la 0.9.30 intactos. */
+const VERSION = '0.9.32';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -9503,6 +9513,330 @@ registrarFuente({
   }
 });
 
+/* ---------- fuente: NekoStream ---------- */
+
+/* v0.9.32 «NekoStream entra»: el proyecto de streaming de Zhuchii
+ * (ani-es), sub español con HLS firmado y fase temprana. El sitio es
+ * SSR de verdad (las fichas y los catálogos llegan armados), pero su
+ * reproductor es 100 % JavaScript («Cargando episodio…») y las URLs
+ * de /hls van firmadas: por eso el video sale por CAPTURA del
+ * navegador oculto, sin API externa (no tiene — se probaron
+ * __data.json, .json y /api/*: 404).
+ * El mapa verificado: fichas /es/anime/<id>, búsqueda /es/buscar?q=
+ * (SSR, SIN paginar), catálogos /es/catalogo/<slug> con ?page=N,
+ * reproductor /es/reproductor/<idAnime>/<ep>, e imágenes
+ * /imagenes/<hash sha256> SIN extensión (el póster regex propio).
+ * Los títulos de tarjetas y episodios viajan en <strong>. */
+
+const BASE_NKS = 'https://nekostream.win';
+
+/* Las filas fijas del sitio también viven en /es/catalogo/<slug>:
+ * los géneros de una ficha son enlaces /es/catalogo/<slug> y hay que
+ * escribir fuera las filas fijas para no confundirlas con géneros.
+ * Los slugs de género del sitio son INGLESES (vistos en las fichas). */
+const NKS_FILAS_FIJAS = { semanal: 1, populares: 1, peliculas: 1, 'peliculas-global': 1 };
+const NKS_GENEROS = {
+  accion: 'action',
+  romance: 'romance',
+  fantasia: 'fantasy',
+  'ciencia-ficcion': 'sci-fi',
+  drama: 'drama',
+  comedia: 'comedy'
+};
+
+async function traerNks(camino, timeoutMs) {
+  return await traer(BASE_NKS + camino, {
+    headers: { Referer: BASE_NKS + '/' },
+    timeoutMs: timeoutMs || 10000
+  });
+}
+
+/* v0.9.32: las imágenes de NekoStream viven en /imagenes/<hash> SIN
+ * extensión — posterEnVentana exige .jpg/.png/.webp y las dejaría
+ * grises. El hash es hex de 32 a 128; Brave las indexa sin Referer,
+ * así que el póster directo sirve. */
+function nksPosterEn(ventana) {
+  const v = String(ventana || '');
+  const m = /\/imagenes\/([0-9a-f]{32,128})/i.exec(v);
+  if (m) return BASE_NKS + '/imagenes/' + m[1];
+  const p = posterEnVentana(v);
+  return p ? absolutizar(p, BASE_NKS) : '';
+}
+
+/* v0.9.32: el título de la tarjeta viaja en <strong> (Brave lo
+ * confesó en sus snippets); el orden de sondas es strong → h1-4 →
+ * title/aria-label → alt, y los textos de los BOTONES no son
+ * títulos («Ver todos», «Reproducir», «Más información»,
+ * «Episodio N»). */
+const NKS_TITULO_MALO = /^(ver todos|reproducir|m[aá]s informaci[oó]n|episodio\s+\d+)$/i;
+
+function nksTituloEn(ventana) {
+  const v = String(ventana || '');
+  const sondas = [];
+  const strong = /<strong[^>]*>([\s\S]{1,300}?)<\/strong>/i.exec(v);
+  if (strong) sondas.push(strong[1]);
+  const tit = /<h[1-4][^>]*>([\s\S]{1,300}?)<\/h[1-4]>/i.exec(v);
+  if (tit) sondas.push(tit[1]);
+  const ta = /(?:title|aria-label)\s*=\s*["']([^"']{2,300})["']/i.exec(v);
+  if (ta) sondas.push(ta[1]);
+  const al = /alt\s*=\s*["']([^"']{2,300})["']/i.exec(v);
+  if (al) sondas.push(al[1]);
+  for (const s of sondas) {
+    const t = limpio(s);
+    if (t && t.length >= 2 && !NKS_TITULO_MALO.test(t)) return t.slice(0, 200);
+  }
+  return '';
+}
+
+/* v0.9.32: la cosecha de tarjetas es DEFENSIVA — el HTML crudo del
+ * sitio no se vio (open_url solo entrega texto extraído): cada ancla
+ * /es/anime/<id> es una tarjeta, la ventana mira 1200 atrás (el
+ * póster puede preceder al ancla) hasta el ancla siguiente, y la
+ * sonda del log confiesa lo que pescó para el Registro de Kino. */
+function nksTarjetas(html) {
+  const src = String(html || '');
+  const anclas = [];
+  const re = /<a\b[^>]*href\s*=\s*["']\/es\/anime\/(\d+)["'][^>]*>/gi;
+  let m;
+  while ((m = re.exec(src))) anclas.push({ id: m[1], idx: m.index });
+  const items = [];
+  const vistos = {};
+  let conPoster = 0;
+  for (let i = 0; i < anclas.length; i++) {
+    const a = anclas[i];
+    if (vistos[a.id]) continue;
+    const hasta = i + 1 < anclas.length ? anclas[i + 1].idx : Math.min(src.length, a.idx + 2200);
+    const ventana = src.slice(Math.max(0, a.idx - 1200), hasta);
+    const titulo = nksTituloEn(src.slice(a.idx, hasta));
+    if (!titulo) continue;
+    vistos[a.id] = true;
+    const item = { id: 'nks-' + a.id, ref: 'nks:' + a.id, title: titulo, kind: 'series' };
+    const poster = nksPosterEn(ventana);
+    if (poster) { item.poster = poster; conPoster++; }
+    items.push(item);
+  }
+  log('nks: ' + items.length + ' tarjetas (' + conPoster + ' con póster)');
+  return items;
+}
+
+/* v0.9.32: la ficha SSR — h1, og:description (con <p> de respaldo),
+ * Formato TV|MOVIE, el año de «Emisión dd/mm/aaaa» y los géneros de
+ * sus enlaces /es/catalogo/<slug> (las filas fijas afuera). */
+function nksInfoSerie(html) {
+  const src = String(html || '');
+  const serie = {};
+  const h1 = /<h1[^>]*>([\s\S]{1,300}?)<\/h1>/i.exec(src);
+  if (h1) serie.title = limpio(h1[1]).slice(0, 200);
+  const ogd = /property\s*=\s*["']og:description["'][^>]*content\s*=\s*["']([^"']*)["']/i.exec(src)
+    || /content\s*=\s*["']([^"']*)["'][^>]*property\s*=\s*["']og:description["']/i.exec(src);
+  const parr = /<p[^>]*>([\s\S]{1,1200}?)<\/p>/i.exec(src);
+  const desc = ogd ? limpio(ogd[1]) : (parr ? limpio(parr[1]) : '');
+  if (desc && desc.length >= 20) serie.overview = desc.slice(0, 600);
+  if (/Formato[\s\S]{0,120}?\bMOVIE\b/i.test(src)) serie.kind = 'movie';
+  /* v0.9.32: la fecha puede vivir separada de su rótulo por etiquetas
+   * (<dt>/<dd>): ventana corta y defensiva. */
+  const emis = /Emisi[oó]n[\s\S]{0,80}?(\d{1,2})\/(\d{1,2})\/((?:19|20)\d{2})/i.exec(src);
+  if (emis) serie.year = emis[3];
+  const generos = [];
+  const gre = /href\s*=\s*["']\/es\/catalogo\/([a-z0-9-]+)["'][^>]*>([\s\S]{1,120}?)<\/a>/gi;
+  let g;
+  while ((g = gre.exec(src)) && generos.length < 5) {
+    const slug = g[1];
+    if (NKS_FILAS_FIJAS[slug]) continue;
+    const label = limpio(g[2]) || slugATitulo(slug);
+    if (label && generos.indexOf(label) === -1) generos.push(label);
+  }
+  if (generos.length) serie.genres = generos;
+  const poster = nksPosterEn(src);
+  if (poster) serie.poster = poster;
+  return serie;
+}
+
+/* v0.9.32: los episodios — cada «Episodio N» persigue su <strong>
+ * de título (el lookahead templado no salta al episodio siguiente),
+ * el strong «Episodio N» es botón sin título propio. Si la ficha no
+ * trae marcadores, el conteo «Episodios emitidos N» arma la lista
+ * sintética 1..N: el reproductor /es/reproductor/<id>/<n> es válido
+ * para todos los números emitidos. */
+function nksListaEpisodios(html, id) {
+  const src = String(html || '');
+  const eps = [];
+  const vistos = {};
+  const re = /Episodio\s+(\d+)((?:(?!Episodio\s+\d+)[\s\S]){0,700}?)<strong[^>]*>([\s\S]*?)<\/strong>/gi;
+  let m;
+  while ((m = re.exec(src))) {
+    const n = parseInt(m[1], 10);
+    if (!n || vistos[n]) continue;
+    vistos[n] = true;
+    const t = limpio(m[3]);
+    const titulo = (!t || /^episodio\s+\d+$/i.test(t)) ? '' : t.slice(0, 200);
+    eps.push({ season: 1, number: n, ref: 'nks:' + id + ':' + n, title: titulo });
+  }
+  if (!eps.length) {
+    const conteo = /Episodios\s+emitidos[\s\S]{0,80}?(\d{1,4})/i.exec(src);
+    const total = conteo ? parseInt(conteo[1], 10) : 0;
+    for (let n = 1; n <= total && n <= 500; n++) {
+      eps.push({ season: 1, number: n, ref: 'nks:' + id + ':' + n, title: '' });
+    }
+    if (eps.length) log('nks: sin marcadores de episodio, lista sintética de ' + eps.length);
+  }
+  return eps;
+}
+
+/* El camino de cada fila: las filas fijas del sitio y los géneros
+ * (slugs propios → slugs del sitio). */
+function nksCaminoDe(ref) {
+  const s = String(ref || '');
+  if (s.indexOf('nks-cat:') === 0) {
+    const slug = s.slice(8);
+    if (slug === 'semanal' || slug === 'populares' || slug === 'peliculas') return '/es/catalogo/' + slug;
+    return '';
+  }
+  if (s.indexOf('nks-gen:') === 0) {
+    const slug = s.slice(8);
+    const site = NKS_GENEROS[slug];
+    return site ? '/es/catalogo/' + site : '';
+  }
+  return '';
+}
+
+registrarFuente({
+  id: 'nks',
+  etiqueta: 'NekoStream',
+
+  async buscar(q) {
+    const texto = String(q || '').trim().slice(0, 100);
+    if (texto.length < 2) return [];
+    const intentos = [];
+    const meter = (s) => { const t = String(s || '').trim(); if (t && intentos.indexOf(t) === -1) intentos.push(t); };
+    meter(texto);
+    meter(texto.split(/\s+/).slice(0, 2).join(' '));
+    for (const intento of intentos) {
+      try {
+        const r = await traerNks('/es/buscar?q=' + encodeURIComponent(intento));
+        if (!r.ok || !r.text) continue;
+        const items = nksTarjetas(r.text);
+        if (items.length) return items.slice(0, 25);
+      } catch (e) {
+        log('nks buscar', (e && e.message) || String(e));
+      }
+    }
+    return [];
+  },
+
+  async portada(solo) {
+    let defs = [
+      { id: 'nks-semanal', titulo: 'Top semanal · NekoStream', ref: 'nks-cat:semanal' },
+      { id: 'nks-populares', titulo: 'Populares · NekoStream', ref: 'nks-cat:populares' },
+      { id: 'nks-peliculas', titulo: 'Películas · NekoStream', ref: 'nks-cat:peliculas' },
+      { id: 'nks-gen-accion', titulo: 'Acción · NekoStream', ref: 'nks-gen:accion' },
+      { id: 'nks-gen-romance', titulo: 'Romance · NekoStream', ref: 'nks-gen:romance' },
+      { id: 'nks-gen-fantasia', titulo: 'Fantasía · NekoStream', ref: 'nks-gen:fantasia' }
+    ];
+    if (solo === true) {
+      const nucleo = NUCLEO_TODAS.nks;
+      if (nucleo) defs = defs.filter(function (d) { return nucleo.indexOf(d.id) >= 0; });
+    }
+    const filas = [];
+    for (let i = 0; i < defs.length; i += FILAS_EN_PARALELO) {
+      const lote = defs.slice(i, i + FILAS_EN_PARALELO);
+      const hechas = await Promise.all(lote.map(async (def) => {
+        try {
+          const camino = nksCaminoDe(def.ref);
+          if (!camino) return null;
+          const r = await traerNks(camino + '?page=1');
+          if (!r.ok || !r.text) return null;
+          const items = nksTarjetas(r.text).slice(0, 20);
+          if (!items.length) return null;
+          return { id: def.id, title: def.titulo, ref: def.ref, items: items };
+        } catch (e) {
+          log('fila «' + def.titulo + '» falló', (e && e.message) || String(e));
+          return null;
+        }
+      }));
+      for (const fila of hechas) if (fila) filas.push(fila);
+    }
+    if (!filas.length) {
+      throw kino.error('unavailable', 'NekoStream no armó ninguna fila', {
+        userMessage: 'NekoStream no respondió. Revisa tu conexión o inténtalo en un rato.'
+      });
+    }
+    return filas;
+  },
+
+  async hoja(ref, cursor) {
+    const camino = nksCaminoDe(ref);
+    if (!camino) return null;
+    const pag = Math.max(1, parseInt(String(cursor || '1'), 10) || 1);
+    const r = await traerNks(camino + '?page=' + pag);
+    if (!r.ok || !r.text) {
+      /* v0.9.32: la página que se acabó cierra la hoja en silencio
+       * (el «Ver más» del fondo no es un error); la primera caída es
+       * el honesto de siempre, no el timeout rojo de Kino. */
+      if (pag > 1) return { items: [], next: null };
+      throw kino.error('unavailable', 'NekoStream: el catálogo no respondió', {
+        userMessage: 'NekoStream no respondió. Revisa tu conexión o inténtalo en un rato.'
+      });
+    }
+    const items = nksTarjetas(r.text).slice(0, 60);
+    return { items: items, next: items.length ? String(pag + 1) : null };
+  },
+
+  async detalle(id) {
+    const r = await traerNks('/es/anime/' + id);
+    if (!r.ok || !r.text) return null;
+    const serie = nksInfoSerie(r.text);
+    if (!serie.title) return null;
+    return serie;
+  },
+
+  async episodios(id) {
+    const r = await traerNks('/es/anime/' + id);
+    if (!r.ok || !r.text) {
+      throw kino.error('not_found', 'NekoStream: ficha ausente', {
+        userMessage: 'Esta serie ya no está en NekoStream. Búscala de nuevo.'
+      });
+    }
+    const serie = nksInfoSerie(r.text);
+    if (!serie.title) {
+      throw kino.error('not_found', 'NekoStream: ficha sin título', {
+        userMessage: 'Esta serie ya no está en NekoStream. Búscala de nuevo.'
+      });
+    }
+    const eps = nksListaEpisodios(r.text, id);
+    if (!eps.length) {
+      throw kino.error('not_found', 'NekoStream: sin episodios', {
+        userMessage: 'Esta serie no tiene episodios publicados en NekoStream.'
+      });
+    }
+    log('nks ficha «' + serie.title + '»: ' + eps.length + ' episodio(s)');
+    return { series: serie, episodes: eps };
+  },
+
+  async resolver(id, n) {
+    const num = n || 1;
+    if (!puedeCapturar()) {
+      throw kino.error('unavailable', 'NekoStream: sin navegador oculto', {
+        userMessage: 'NekoStream solo se puede ver con el navegador oculto de Kino activo.'
+      });
+    }
+    try {
+      const medio = await capturar(BASE_NKS + '/es/reproductor/' + id + '/' + num, 'NekoStream', BASE_NKS);
+      return {
+        url: medio.url,
+        label: 'NekoStream',
+        expiresInSeconds: 1800,
+        mime: medio.mime,
+        headers: medio.headers
+      };
+    } catch (e) {
+      throw kino.error('unavailable', 'NekoStream: ' + ((e && e.message) || 'captura falló'), {
+        userMessage: 'No se pudo traer el video de NekoStream. Inténtalo de nuevo en un momento.'
+      });
+    }
+  }
+});
+
 /* ---------- exportaciones de Kino (el abanico del agregador) ---------- */
 
 function partirRef(ref) {
@@ -9958,7 +10292,8 @@ const FUENTES_PANTALLA = [
   { id: 'dlf', nombre: 'DonghuaLife' },
   { id: 'iva', nombre: 'IvAnime' },
   { id: 'az', nombre: 'Az-Animex' },
-  { id: 'btz', nombre: 'BeatZ-Anime' }
+  { id: 'btz', nombre: 'BeatZ-Anime' },
+  { id: 'nks', nombre: 'NekoStream' }
 ];
 
 function fuenteValida(id) {
@@ -10083,7 +10418,9 @@ const NUCLEO_TODAS = {
    * v0.6.29: y el Directorio A-Z — el catálogo entero a la vista. */
   az: ['az-genero-accion', 'az-genero-comedia', 'az-directorio'],
   /* v0.6.38: BeatZ-Anime entra con su catálogo BD. */
-  btz: ['btz-catalogo']
+  btz: ['btz-catalogo'],
+  /* v0.9.32: NekoStream entra con el par esencial. */
+  nks: ['nks-semanal', 'nks-populares']
 };
 
 /* v0.6.70 «La vitrina pulida»: insignia de idioma por fila — las filas
@@ -10095,7 +10432,7 @@ function idiomaDeFila(id, fuente) {
   const i = String(id || '');
   if (fuente === 'lat') return 'Latino';
   if (/^(eas|jara)-lat$|-latino$/i.test(i)) return 'Latino';
-  if (/^(eas|jara)-sub$|^sdh-/.test(i)) return 'Sub';
+  if (/^(eas|jara)-sub$|^sdh-|^nks-/.test(i)) return 'Sub';
   return '';
 }
 

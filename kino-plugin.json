@@ -1,7 +1,7 @@
 {
   "id": "anijing",
   "name": "AniJing",
-  "version": "0.9.31",
+  "version": "0.9.32",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "Anijing es tu espacio ideal para descubrir, explorar y disfrutar de tus animes favoritos. Accede a un amplio catálogo de contenido desde diferentes fuentes,",
@@ -152,6 +152,7 @@
     "myvidplay.com",
     "n1mwq.org",
     "nathanfromsubject.com",
+    "nekostream.win",
     "obeywish.com",
     "odnoklassniki.ru",
     "ok.ru",
@@ -476,7 +477,7 @@
   ],
   "signature": {
     "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
-    "value": "7a24cec34886f51cbbb37422d997bae18ae9a65a298f3332132deed246c5e80a102f9a0e6bb862075fc15ea5571bfc9d619fd8480a61dafb1ba36b5bb8955807"
+    "value": "028876565a88d6b7dde4aee50c32a197510b31072c13761c57c10870fd88528f6d068f5e045ea32218a560d7ebc0ebb6abeebcf3b6446530ec4c7028f16fef0c"
   },
   "jobs": [
     {
