@@ -1477,7 +1477,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.40';
+const VERSION = '0.9.41';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -10140,6 +10140,97 @@ async function nksVideoSirve(url, tipo, proveedor, server) {
 /* LA VÍA DIRECTA con la forma exacta: fetch del HTML del reproductor,
  * video incrustado a la vista, y si no, proveedor por proveedor con
  * la llamada EXACTA del reproductor (embed → siguiente proveedor). */
+/* v0.9.41 «SUBTITULOS EN ESPANOL»: el telefono confeso que los
+ * animes FINALEMENTE salen (0.9.40, respaldo hls del reanime H-SUB
+ * reproduciendo 1080p) pero con SUBTITULOS EN INGLES - el sitio en
+ * el navegador si muestra espanol. Su player no se conforma: elige
+ * la fuente por su pista espanola (chooseStream: spanishHls o una
+ * pista es en data.subtitles) y si no hay consulta su despensa
+ * /api/subtitulos-locales (local = almacen propio, open = busqueda
+ * afuera; 202 = buscando todavia). Kino acepta pistas sueltas
+ * vtt/srt junto al stream (subtitles del contrato), asi que el
+ * plugin caza el espanol por tres puertas: la pista es de la
+ * respuesta del proveedor, un proveedor vecino con espanol (el
+ * relevo, como chooseStream), y la despensa del sitio. */
+function nksSubsUtiles(j) {
+  const lista = (j && typeof j === 'object' && Array.isArray(j.subtitles)) ? j.subtitles : [];
+  const utiles = [];
+  let descartadas = 0;
+  for (let i = 0; i < lista.length; i++) {
+    const t = lista[i];
+    if (!t || typeof t.url !== 'string' || !t.url) continue;
+    const lang = String(t.lang || '').toLowerCase().replace(/_/g, '-');
+    if (!/^(es|spa|spanish)([-]|$)/i.test(lang)) continue;
+    if (/forced|forzados/i.test(String(t.label || ''))) continue;
+    const url = nksAbsoluta(t.url);
+    if (url.indexOf(BASE_NKS + '/') !== 0) { descartadas++; continue; }
+    let fmt = String(t.format || '').toLowerCase();
+    if (fmt !== 'vtt' && fmt !== 'srt') {
+      fmt = /\.vtt(?:[?#]|$)/i.test(url) ? 'vtt' : (/\.srt(?:[?#]|$)/i.test(url) ? 'srt' : '');
+    }
+    if (fmt !== 'vtt' && fmt !== 'srt') { descartadas++; continue; }
+    let ya = false;
+    for (let u = 0; u < utiles.length; u++) if (utiles[u].url === url) ya = true;
+    if (!ya) utiles.push({ lang: 'es', url: url, format: fmt });
+    if (utiles.length >= 3) break;
+  }
+  return { utiles: utiles, descartadas: descartadas };
+}
+
+async function nksSubSirve(s) {
+  try {
+    const r = await traer(s.url, { maxBytes: 512, headers: { Referer: BASE_NKS + '/' }, timeoutMs: 6000, cuerpoSiempre: true });
+    return !!(r && r.ok);
+  } catch (e) { return false; }
+}
+
+async function nksSubsVerificadas(subs) {
+  const buenas = [];
+  for (let i = 0; i < subs.length && buenas.length < 2; i++) {
+    if (await nksSubSirve(subs[i])) buenas.push(subs[i]);
+    else log('nks subs: pista es no abre · ' + String(subs[i].url).slice(0, 130));
+  }
+  return buenas;
+}
+
+async function nksSubsLocales(vidId, vidEp) {
+  const fuentes = [{ source: 'local', extra: '' }, { source: 'open', extra: '&check_original=1' }];
+  const salas = await Promise.all(fuentes.map(async function (f) {
+    try {
+      const r = await traer(BASE_NKS + '/api/subtitulos-locales/' + vidId + '/' + vidEp + '?source=' + f.source + f.extra, {
+        headers: { Referer: BASE_NKS + '/es/reproductor/' + vidId + '/' + vidEp },
+        timeoutMs: 6000,
+        cuerpoSiempre: true
+      });
+      return { f: f.source, r: r };
+    } catch (e) {
+      return { f: f.source, r: null };
+    }
+  }));
+  const utiles = [];
+  for (let i = 0; i < salas.length; i++) {
+    const r = salas[i].r;
+    if (!r || r.status === 202) {
+      log('nks subs locales [' + salas[i].f + ']: ' + (r ? 'aun buscando (202)' : 'sin respuesta'));
+      continue;
+    }
+    if (!r.ok || !r.text) {
+      log('nks subs locales [' + salas[i].f + ']: ' + (r ? r.status : 'sin estado'));
+      continue;
+    }
+    let j = null;
+    try { j = JSON.parse(r.text); } catch (eJ) {}
+    const info = nksSubsUtiles(j);
+    log('nks subs locales [' + salas[i].f + ']: ' + ((j && typeof j === 'object' && Array.isArray(j.subtitles)) ? j.subtitles.length : 0) + ' pista(s)' + (info.utiles.length ? ' · ES ' + info.utiles.map(function (x) { return x.format; }).join('/') : '') + (info.descartadas ? ' · ' + info.descartadas + ' descartada(s)' : ''));
+    for (let u = 0; u < info.utiles.length; u++) {
+      let ya = false;
+      for (let y = 0; y < utiles.length; y++) if (utiles[y].url === info.utiles[u].url) ya = true;
+      if (!ya) utiles.push(info.utiles[u]);
+    }
+  }
+  return utiles.slice(0, 2);
+}
+
 async function nksApiPlay(id, num) {
   const confesiones = [];
   let html = '';
@@ -10184,6 +10275,7 @@ async function nksApiPlay(id, num) {
    * del sitio. */
   let intentos = 0;
   let respaldo = null;
+  const candidatos = [];
   for (let i = 0; i < orden.length && intentos < 9; i++) {
     const proveedor = orden[i];
     const saltos = [];
@@ -10208,6 +10300,15 @@ async function nksApiPlay(id, num) {
       const tipo = (j && typeof j === 'object' && j.type) ? String(j.type) : '';
       const server = (j && typeof j === 'object' && j.server) ? String(j.server) : '';
       log('nks api [proveedor ' + proveedor + (saltos.length ? ' · salto ' + saltos.join(',') : '') + ']: ' + (r.status || 'sin estado') + (tipo ? ' · type ' + tipo : '') + (server ? ' · server ' + server : '') + (vid ? ' · video: ' + String(vid).slice(0, 180) : ' · ' + cuerpo.slice(0, 80).replace(/\s+/g, ' ')));
+      /* v0.9.41: cada respuesta trae su arsenal de subtitulos - se
+       * caza la pista espanola util (vtt/srt en host propio) y la
+       * marca spanishHls (el hls ya trae el espanol adentro). */
+      const subsInfo = (j && typeof j === 'object') ? nksSubsUtiles(j) : { utiles: [], descartadas: 0 };
+      const subsEs = subsInfo.utiles;
+      const spanishHls = !!(j && typeof j === 'object' && j.spanishHls);
+      if (tipo !== 'embed') {
+        log('nks subs [' + proveedor + (server ? ' · ' + server : '') + ']: ' + ((j && typeof j === 'object' && Array.isArray(j.subtitles)) ? j.subtitles.length : 0) + ' pista(s)' + (subsEs.length ? ' · ES ' + subsEs.map(function (x) { return x.format; }).join('/') : '') + (spanishHls ? ' · spanishHls SI' : '') + (subsInfo.descartadas ? ' · ' + subsInfo.descartadas + ' descartada(s)' : ''));
+      }
       if (tipo === 'embed') {
         confesiones.push(proveedor + ' embed');
         break;
@@ -10220,16 +10321,21 @@ async function nksApiPlay(id, num) {
       const esMp4 = tipo === 'mp4' || /\.(?:mp4|webm|mkv|mov)(?:[?#]|$)/i.test(url);
       if (esMp4) {
         if (await nksVideoSirve(url, tipo || '', proveedor, server)) {
-          log('nks via directa: MP4 que SI abre [proveedor ' + proveedor + (server ? ', ' + server : '') + '] - una sola pieza al player');
-          return { url: url, tipo: 'mp4', como: proveedor };
+          let subsMp4 = subsEs.slice(0, 2);
+          if (!subsMp4.length && !spanishHls) subsMp4 = await nksSubsLocales(vidId, vidEp);
+          subsMp4 = await nksSubsVerificadas(subsMp4);
+          log('nks via directa: MP4 que SI abre [proveedor ' + proveedor + (server ? ', ' + server : '') + '] - una sola pieza al player' + (subsMp4.length ? ' + ' + subsMp4.length + ' pista(s) ES' : ''));
+          return { url: url, tipo: 'mp4', como: proveedor, subs: subsMp4 };
         }
       } else if (!respaldo) {
         if (await nksVideoSirve(url, tipo || '', proveedor, server)) {
-          respaldo = { url: url, tipo: tipo || 'hls', como: proveedor };
+          respaldo = { url: url, tipo: tipo || 'hls', como: proveedor, server: server, subsEs: subsEs, spanishHls: spanishHls };
+          candidatos.push(respaldo);
           log('nks via directa: ' + (tipo || 'hls') + ' abre, queda de RESPALDO - sigo buscando mp4 [proveedor ' + proveedor + (server ? ', ' + server : '') + ']');
           break;
         }
       } else {
+        candidatos.push({ url: url, tipo: tipo || 'hls', como: proveedor, server: server, subsEs: subsEs, spanishHls: spanishHls });
         confesiones.push(proveedor + ' ' + (tipo || 'hls') + ' (ya hay respaldo)');
         break;
       }
@@ -10242,8 +10348,26 @@ async function nksApiPlay(id, num) {
     }
   }
   if (respaldo) {
-    log('nks via directa: sin mp4 entre los proveedores - el respaldo ' + respaldo.tipo + ' [proveedor ' + respaldo.como + ']');
-    return respaldo;
+    /* v0.9.41 «el relevo»: si el respaldo no trae espanol y un
+     * candidato si (pista es o spanishHls), el candidato toma el
+     * relevo - lo mismo que hace chooseStream en el sitio. */
+    if (!((respaldo.subsEs && respaldo.subsEs.length) || respaldo.spanishHls)) {
+      for (let c = 0; c < candidatos.length; c++) {
+        const cand = candidatos[c];
+        if (!((cand.subsEs && cand.subsEs.length) || cand.spanishHls)) continue;
+        if (await nksVideoSirve(cand.url, cand.tipo, cand.como, cand.server)) {
+          log('nks via directa: ' + cand.tipo + ' con SUBTITULOS EN ESPANOL [proveedor ' + cand.como + (cand.server ? ', ' + cand.server : '') + '] toma el relevo del respaldo');
+          respaldo = cand;
+          break;
+        }
+        confesiones.push((cand.server || cand.como) + ' con subs no abre');
+      }
+    }
+    let subs = (respaldo.subsEs && respaldo.subsEs.length) ? respaldo.subsEs.slice(0, 2) : [];
+    if (!subs.length) subs = await nksSubsLocales(vidId, vidEp);
+    subs = await nksSubsVerificadas(subs);
+    log('nks via directa: sin mp4 entre los proveedores - el respaldo ' + respaldo.tipo + ' [proveedor ' + respaldo.como + ']' + (subs.length ? ' + ' + subs.length + ' pista(s) ES' : '') + (respaldo.spanishHls ? ' (spanishHls)' : ''));
+    return { url: respaldo.url, tipo: respaldo.tipo, como: respaldo.como, subs: subs };
   }
   return { url: '', confesiones: confesiones.join(' | ') };
 }
@@ -10382,13 +10506,18 @@ registrarFuente({
         let mime = 'video/mp4';
         if (directa.tipo === 'dash' || /\.mpd(?:[?#]|$)/i.test(directa.url)) mime = 'application/dash+xml';
         else if (directa.tipo === 'hls' || directa.tipo === 'incrustado' || /\.m3u8(?:[?#]|$)/i.test(directa.url)) mime = 'application/vnd.apple.mpegurl';
-        return {
+        const streamNks = {
           url: directa.url,
           label: 'NekoStream',
           expiresInSeconds: 1800,
           mime: mime,
           headers: { Referer: BASE_NKS + '/', 'User-Agent': UA }
         };
+        if (directa.subs && directa.subs.length) {
+          streamNks.subtitles = directa.subs.map(function (x) { return { lang: 'es', url: x.url, format: x.format }; });
+          log('nks resolve: ' + directa.subs.length + ' pista(s) de subtitulos en espanol al lado del stream');
+        }
+        return streamNks;
       }
       confDirecta = (directa && directa.confesiones) || '';
       log('nks: vía directa sin video' + (confDirecta ? ' (' + confDirecta.slice(0, 200) + ')' : ''));
