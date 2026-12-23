@@ -1407,10 +1407,28 @@
  * 2ª (captureAll) corre igual, porque el m3u8 del reproductor 100 %
  * JavaScript llega tarde. (3) EL ID EN LA CONFESIÓN: los not_found
  * internos de episodios llevan el id de la ficha, para cazar al
- * fantasma «ficha ausente» que sigue apareciendo una vez por
  * ronda. El resto del plugin va igual: sillas, olas, despensas,
  * campanas y el job de avisos de la 0.9.30 intactos. */
-const VERSION = '0.9.34';
+/* v0.9.35 «LA ESPERA HONESTA»: el registro del teléfono trajo dos
+ * confesiones. (1) EL REPRODUCTOR CALLADO: con el tope ya válido la
+ * captura abre de verdad (25 s la 1ª, 25 s la 2ª) pero el reproductor
+ * 100 % JavaScript no muestra nada jugable — la 2ª pasada moría en el
+ * timeout SIN confesar qué pidió la página. Ahora el presupuesto sube
+ * a 72 s (Kino da 75 al resolve con navegador) y son TRES pasadas:
+ * la 1ª mira video jugable; la 2ª y la 3ª usen captureAll con
+ * alsoMatch (m3u8, mpd, mp4, webm, /hls/, resource, /api/…) y
+ * returnCookiesOnTimeout: un timeout RESPONDE con todo lo que la
+ * página pidió, el m3u8 firmado se pesca por el patrón aunque llegue
+ * tarde, y si no aparece la sonda del Registro dice qué había.
+ * (2) LA FICHA QUE NO ESTABA MUERTA: «ficha ausente (180136)» y
+ * «(205909)» eran la PAUSA del tope de 60 peticiones de Kino
+ * disfrazada de ficha muerta (ambas fichas existen y la cosecha está
+ * bien): episodios y detalle ahora esperan a que pase la pausa
+ * (kino.sleep si está) y reintentan una vez; si la pausa persiste el
+ * error es honesto (unavailable, «Kino está descansando»), jamás un
+ * not_found mentiroso. El resto del plugin va igual: sillas, olas,
+ * despensas, campanas y el job de avisos de la 0.9.30 intactos. */
+const VERSION = '0.9.35';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -1966,7 +1984,12 @@ async function capturar(url, etiqueta, refBase) {
 let RESOLVE_T0 = 0;
 
 function queda() {
-  return (puedeCapturar() ? 60000 : 15500) - (Date.now() - RESOLVE_T0);
+  /* v0.9.35: Kino le da 75 s a un resolve con navegador
+   * (browserResolve del contrato): el presupuesto propio sube de
+   * 60 a 72 s para que quepan las tres pasadas de nksCapturar
+   * (25 + 25 + ~18) con su margen. Las demás fuentes no cambian:
+   * capturar() se tapa solo en 20 s. */
+  return (puedeCapturar() ? 72000 : 15500) - (Date.now() - RESOLVE_T0);
 }
 
 /* ---------- registro de tipos y extractores ---------- */
@@ -9577,6 +9600,24 @@ async function traerNks(camino, timeoutMs) {
   });
 }
 
+/* v0.9.35 «LA ESPERA HONESTA»: cuando Kino alcanza el tope de 60
+ * peticiones traer() calla 8 s (topePausaHasta) y NekoStream mentía:
+ * la ficha que SÍ existe salía como «ficha ausente» — 180136 y
+ * 205909 lo confesaron (existen, la cosecha estaba bien). Se espera
+ * a que pase la pausa (kino.sleep si el aparato la trae) y se
+ * reintenta UNA vez; el que llame decide qué hacer si persiste. */
+async function traerNksPaciente(camino) {
+  const enPausa = (r) => !!(r && r.error && /(AniJing en pausa|too many requests|at most 60)/i.test(String(r.error.message || '')));
+  let r = await traerNks(camino);
+  if (r.ok || !enPausa(r)) return r;
+  const falta = Math.max(0, topePausaHasta - Date.now());
+  log('nks: Kino pausó las peticiones (' + falta + ' ms), espero y reintento');
+  if (typeof kino.sleep === 'function' && falta > 0) {
+    try { await kino.sleep(Math.min(falta + 300, 8300)); } catch (eD) {}
+  }
+  return await traerNks(camino);
+}
+
 /* v0.9.32: las imágenes de NekoStream viven en /imagenes/<hash> SIN
  * extensión — posterEnVentana exige .jpg/.png/.webp y las dejaría
  * grises. El hash es hex de 32 a 128; Brave las indexa sin Referer,
@@ -9748,18 +9789,27 @@ function nksSonda(pag) {
   const reqs = pag.requests || [];
   const muestra = [];
   const todos = media.concat(reqs);
-  for (let i = 0; i < todos.length && muestra.length < 3; i++) {
+  for (let i = 0; i < todos.length && muestra.length < 4; i++) {
     if (todos[i] && todos[i].url) muestra.push(String(todos[i].url).slice(0, 130));
   }
   return media.length + ' media, ' + reqs.length + ' req' + (muestra.length ? ' · ' + muestra.join(' · ') : ' vacío');
 }
+
+/* v0.9.35: patrones de alsoMatch para la 2ª y 3ª pasada: el reproductor
+ * no declara su m3u8 firmado como video jugable a tiempo, pero la
+ * petición a /hls/ viaja igual; con returnCookiesOnTimeout un timeout
+ * RESPONDE (timedOut: true) en vez de reventar, y la sonda confiesa
+ * en el Registro qué pidió la página aunque no haya video. */
+const NKS_TAMBIEN = ['m3u8', '.mpd', '.mp4', '.webm', '/hls/', 'resource', '/api/', 'playback', 'manifest'];
 
 async function nksCapturar(url) {
   const headers = { Referer: BASE_NKS + '/' };
   /* v0.9.34: Kino solo acepta timeoutMs de 1 a 25000 — la 0.9.33
    * pedía 28000 y la petición rebotaba al instante con
    * [invalid_request], sin captura alguna. Y un timeout de la 1ª
-   * pasada ya no aborta: se anota y la 2ª corre igual. */
+   * pasada ya no aborta: se anota y las demás corren igual.
+   * v0.9.35: TRES pasadas (la 1ª de video jugable, la 2ª y la 3ª
+   * captureAll con alsoMatch y respuesta aunque timeout). */
   const tope = () => Math.min(25000, Math.max(1000, queda() - 3000));
   let pag1 = null;
   let fallo1 = null;
@@ -9779,28 +9829,50 @@ async function nksCapturar(url) {
   }
   if (pag1) log('nks sonda 1: ' + nksSonda(pag1));
   let pick = elegirMedia((pag1 && pag1.media) || []);
-  if ((!pick || !esManifiesto(pick.url, pick.mime)) && queda() > 8000) {
-    if (kino.browser && kino.browser.captureAll) {
-      try {
-        const pag2 = await kino.browser.capture(url, {
-          timeoutMs: tope(),
-          captureAll: true,
-          headers: headers
-        });
-        log('nks sonda 2: ' + nksSonda(pag2));
-        const pool = (((pag2 && pag2.media) || []).slice(0)).concat((pag2 && pag2.requests) || []);
-        pick = elegirMedia(pool) || pick;
-      } catch (e) {
-        log('nks: segunda captura falló', (e && e.message) || String(e));
-      }
-    } else {
-      log('nks: este Kino no trae captureAll, sin segunda pasada');
+  let ultima = pag1;
+  let rica = pag1;
+  /* v0.9.35: la sonda del error final muestra la página MÁS
+   * informativa de las vistas, no la última (que puede ser la más
+   * vacía): el Registro se queda con lo que de verdad pidió el
+   * reproductor aunque las pasadas mueran en blanco. */
+  const riqueza = (p) => (p ? ((p.media || []).length + ((p.requests || []).length)) : -1);
+  for (let pasada = 2; pasada <= 3 && (!pick || !esManifiesto(pick.url, pick.mime)) && queda() > 12000; pasada++) {
+    if (!(kino.browser && kino.browser.captureAll)) {
+      log('nks: este Kino no trae captureAll, sin pasada ' + pasada);
+      break;
+    }
+    let pagN = null;
+    try {
+      pagN = await kino.browser.capture(url, {
+        timeoutMs: tope(),
+        captureAll: true,
+        alsoMatch: NKS_TAMBIEN,
+        returnCookiesOnTimeout: true,
+        headers: headers
+      });
+    } catch (e) {
+      log('nks: ' + pasada + 'ª captura falló', (e && e.message) || String(e));
+      break;
+    }
+    if (pagN) {
+      ultima = pagN;
+      if (riqueza(pagN) > riqueza(rica)) rica = pagN;
+      log('nks sonda ' + pasada + (pagN.timedOut ? ' (timeout, con respuesta): ' : ': ') + nksSonda(pagN));
+      /* v0.9.35: el pool admite SOLO video de verdad (m3u8/mpd/mp4/
+       * webm o mime video/): un /api/ o /resource/ del alsoMatch
+       * cuenta en la sonda como DIAGNÓSTICO, pero jamás se hace
+       * pasar por capítulo a la hora de elegir. */
+      const esVideoNks = (x) => x && x.url && (esManifiesto(x.url, x.mime) ||
+        /\.(?:mp4|webm|mkv|mov)(?:[?#]|$)/i.test(String(x.url)) ||
+        /^video\//i.test(String(x.mime || '')));
+      const pool = ((pagN.media || []).slice(0)).concat(pagN.requests || []).filter(esVideoNks);
+      pick = elegirMedia(pool) || pick;
     }
   }
   if (!pick) {
     const detalle = (fallo1
       ? '1ª ' + String((fallo1 && fallo1.code) || 'sin código') + ' · '
-      : '') + nksSonda(pag1);
+      : '') + nksSonda(riqueza(ultima) > 0 ? ultima : rica);
     throw new Error('captura sin video (' + detalle + ')');
   }
   const origen = origenDe((pag1 && pag1.finalUrl) || url);
@@ -9894,7 +9966,7 @@ registrarFuente({
   },
 
   async detalle(id) {
-    const r = await traerNks('/es/anime/' + id);
+    const r = await traerNksPaciente('/es/anime/' + id);
     if (!r.ok || !r.text) return null;
     const serie = nksInfoSerie(r.text);
     if (!serie.title) return null;
@@ -9902,7 +9974,14 @@ registrarFuente({
   },
 
   async episodios(id) {
-    const r = await traerNks('/es/anime/' + id);
+    const r = await traerNksPaciente('/es/anime/' + id);
+    if (!r.ok && r.error && /(AniJing en pausa|too many requests|at most 60)/i.test(String(r.error.message || ''))) {
+      /* v0.9.35: la ficha no está muerta, Kino está descansando del
+       * tope de peticiones: error honesto, jamás «ficha ausente». */
+      throw kino.error('unavailable', 'NekoStream: Kino en pausa de peticiones (' + id + ')', {
+        userMessage: 'Kino está descansando de tantas peticiones. Inténtalo otra vez en unos segundos.'
+      });
+    }
     if (!r.ok || !r.text) {
       throw kino.error('not_found', 'NekoStream: ficha ausente (' + id + ')', {
         userMessage: 'Esta serie ya no está en NekoStream. Búscala de nuevo.'
