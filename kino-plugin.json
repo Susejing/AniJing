@@ -1,7 +1,7 @@
 {
   "id": "anijing",
   "name": "AniJing",
-  "version": "0.9.43",
+  "version": "0.9.44",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "Anijing es tu espacio ideal para descubrir, explorar y disfrutar de tus animes favoritos. Accede a un amplio catálogo de contenido desde diferentes fuentes,",
@@ -236,6 +236,7 @@
     "yip.su",
     "yourupload.com"
   ],
+  "devices": ["phone", "tv", "desktop"],
   "streamHosts": "any",
   "browser": "pages",
   "capabilities": [
@@ -247,7 +248,9 @@
     "screen",
     "imageSource",
     "schedule",
-    "notifications"
+    "notifications",
+    "catalog",
+    "storageLarge"
   ],
   "screen": {
     "label": "AniJing",
@@ -258,6 +261,20 @@
       "menu",
       "settings"
     ]
+  },
+  "provides": {
+    "resolver": {
+      "summary": "Abre páginas de servidores de video (Voe, MixDrop, Dood, MP4Upload, Filemoon y compañía) y entrega el video directo.",
+      "calls": {
+        "resolve": {
+          "in": { "url": "string", "referer": "string?" },
+          "out": { "streams": "ResolverStream[]", "error": "string?" }
+        }
+      },
+      "types": {
+        "ResolverStream": { "url": "string", "kind": "string?", "quality": "string?", "lang": "string?", "server": "string?", "referer": "string?" }
+      }
+    }
   },
   "categories": [
     "anime"
@@ -476,11 +493,24 @@
     }
   ],
   "enhancements": {
-    "25": {}
+    "23": {
+      "capabilities": ["playerSlot"],
+      "slot": {
+        "surfaces": ["tv", "phone"],
+        "elements": [
+          { "id": "ajmarca", "kind": "text", "mode": "overlay" },
+          { "id": "ajintro", "kind": "button", "mode": "overlay" }
+        ]
+      }
+    },
+    "25": {},
+    "34": {},
+    "35": { "capabilities": ["homeWidget"] },
+    "40": { "capabilities": ["trailer"] }
   },
   "signature": {
     "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
-    "value": "c128f72d0249e572ad128309e02eb2454395da4a7363f06604cb75db1493e626c33df26344e201be1b9a8fcac5496af41e66d9ad76b7eecc406137df07960c03"
+    "value": "a7bf35324b191c9201c468567eb56eb7fa98940aa6c82b49fa292870dcce28a89780bc3c1dd6f80e92de5163afdcb5d0419bc773586c391819c103a7e4983b0c"
   },
   "jobs": [
     {

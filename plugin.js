@@ -1,5 +1,35 @@
 // desde AnimeAV1, MonosChinos y LataAnime, con extractores para todos sus servidores.
 // Repositorio: https://github.com/Susejing/AniJing
+// v0.9.44 «LA PONDEROSA HERENCIA DEL SDK»: seis piezas del Kino nuevo
+// (1.1.1, apiVersion hasta 42) entran de golpe, TODAS como enhancements
+// (la base sigue en apiVersion 20, un Kino viejo ignora lo que no
+// conoce y el plugin sigue igual):
+// (1) ROL RESOLUTOR (34): provides «resolver» + proto_resolver_resolve —
+//     AniJing abre páginas de hosters (Voe, MixDrop, Dood, MP4Upload,
+//     Filemoon...) para OTROS plugins, y responde streams:[] de inmediato
+//     (sin fetch) para las páginas que no conoce. Y a la inversa: cuando
+//     NekoStream solo confiesa un embed, el stream viaja como {embed,
+//     referer} y Kino le da la página a los resolutores instalados
+//     (AniJing incluido) — la última viva después de agotar mp4/hls/directo.
+// (2) TRAILER (40): export trailer(ref) — la ficha de AnimeAV1 trae un
+//     campo «trailer» y la de NekoStream un «Ver tráiler»: si algún día
+//     sirven un mp4/HLS en host propio se entrega; hoy solo tienen
+//     YouTube (que Kino no acepta: no es host del plugin) → null, sin
+//     botón y sin error.
+// (3) WIDGET (35): export widget() — hasta 6 títulos del riel «Sigue
+//     por aquí» para el widget de la pantalla de inicio del teléfono.
+//     (go.episode de la campana NO entra: el contrato solo permite
+//     apuntar a un capítulo de OTRO plugin que uno consume, no al
+//     propio; el toque sigue abriendo la raíz de la pantalla.)
+// (4) CATÁLOGO (13): capabilities catalog+storageLarge — kino.catalog
+//     (SQLite de Kino, 100k ítems): el home indexa las tarjetas que
+//     ve y la búsqueda consulta el catálogo local antes de rendirse.
+// (5) HUECO DEL REPRODUCTOR (23/38): playerSlot+playerSlotAction — una
+//     marca de texto (fuente y episodio) y un botón «Saltar intro» que
+//     salta 85 s, solo en títulos PROPIOS, solo overlay (sin consentimiento).
+// (6) DISPOSITIVOS (42): manifiesto «devices» phone/tv/desktop.
+//     screen.web (41) queda propuesto como ronda aparte: es una
+//     migración entera de la pantalla.
 // v0.9.28 «LAS SEIS SILLAS + MODO TV»: la guía de Kino confiesa que solo
 // deja 6 peticiones EN VUELO — el fan-out de traer() ahora hace fila
 // ordenada de a 6; la pantalla «Todas» va por olas (1ª ola responde con
@@ -1477,7 +1507,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.43';
+const VERSION = '0.9.44';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -10225,6 +10255,16 @@ function nksTextoSubsOk() {
   catch (e) { return false; }
 }
 
+/* v0.9.44: el otro gate de runtime. El stream {embed, referer} (apiVersion
+ * 34, enhancement "34") entrega la PÁGINA de un servidor de video y Kino
+ * le pide el video a los resolutores instalados. En un Kino viejo el
+ * embed se ignora y el stream falla como uno sin url — por eso solo se
+ * entrega si el aparato confiesa kino.pluginApiVersion >= 34. */
+function nksEmbedOk() {
+  try { return typeof kino.pluginApiVersion === 'number' && kino.pluginApiVersion >= 34; }
+  catch (e) { return false; }
+}
+
 /* v0.9.43: convierte un .ass a WEBVTT para entregarlo como texto.
  * Solo interesa [Events]: la linea Format: da el orden de campos
  * (con fallback al clasico Layer,Start,End,Style,Name,...,Text),
@@ -10367,6 +10407,7 @@ async function nksSubsLocales(vidId, vidEp) {
 
 async function nksApiPlay(id, num) {
   const confesiones = [];
+  const embeds = [];
   let html = '';
   try {
     const r = await traerNksPaciente('/es/reproductor/' + id + '/' + num);
@@ -10448,6 +10489,14 @@ async function nksApiPlay(id, num) {
         log('nks subs [' + proveedor + (server ? ' · ' + server : '') + ']: ' + ((j && typeof j === 'object' && Array.isArray(j.subtitles)) ? j.subtitles.length : 0) + ' pista(s)' + (subsEs.length ? ' · ES ' + subsEs.map(function (x) { return x.format; }).join('/') : '') + (spanishHls ? ' · spanishHls SI' : '') + (subsInfo.descartadas ? ' · ' + subsInfo.descartadas + ' descartada(s)' : ''));
       }
       if (tipo === 'embed') {
+        /* v0.9.44: el embed ya no es un callejón — se anota como
+         * candidato de ÚLTIMA instancia: si ningún mp4/hls abre y el
+         * aparato entiende apiVersion 34, la página viaja como
+         * {embed, referer} y Kino le pide el video a los resolutores
+         * instalados (AniJing mismo abre hosters conocidos). */
+        if (typeof vid === 'string' && /^https?:\/\//i.test(vid)) {
+          embeds.push({ url: nksAbsoluta(vid), como: proveedor, server: server });
+        }
         confesiones.push(proveedor + ' embed');
         break;
       }
@@ -10555,6 +10604,24 @@ async function nksApiPlay(id, num) {
     if (subTexto && todas.length < 2) todas.push(subTexto);
     log('nks via directa: sin mp4 entre los proveedores - el respaldo ' + respaldo.tipo + ' [proveedor ' + respaldo.como + ']' + (todas.length ? ' + ' + todas.length + ' pista(s) ES' : '') + (respaldo.spanishHls ? ' (spanishHls)' : '') + (/softsub/i.test(String(respaldo.server || '')) ? ' (stream limpio)' : ''));
     return { url: respaldo.url, tipo: respaldo.tipo, como: respaldo.como, subs: todas };
+  }
+  /* v0.9.44 «EL RELEVO DEL RESOLUTOR»: no quedó ni mp4 ni respaldo, pero
+   * sí hay páginas embed — la ÚLTIMA viva. Solo con apiVersion 34: en un
+   * Kino viejo un embed falla como stream sin url, y ahí manda el error
+   * honesto de siempre. La despensa de subtitulos viaja al lado. */
+  if (embeds.length && nksEmbedOk()) {
+    let subsEmb = [];
+    try {
+      const dpEmb = await nksSubsLocales(vidId, vidEp);
+      subsEmb = await nksSubsVerificadas(dpEmb.urls.slice(0, 2));
+    } catch (eSb) {}
+    log('nks via directa: sin mp4 y sin respaldo - ' + embeds.length + ' embed(s) [proveedor ' + embeds[0].como + '] entregados al resolutor de Kino (apiVersion 34)' + (subsEmb.length ? ' + ' + subsEmb.length + ' pista(s) ES' : ''));
+    return {
+      embed: embeds[0].url,
+      referer: BASE_NKS + '/es/reproductor/' + id + '/' + num,
+      como: embeds[0].como,
+      subs: subsEmb
+    };
   }
   return { url: '', confesiones: confesiones.join(' | ') };
 }
@@ -10721,6 +10788,27 @@ registrarFuente({
         }
         return streamNks;
       }
+      /* v0.9.44: la vía del RESOLUTOR — nada abrió directo pero hay una
+       * página embed: se entrega como {embed, referer} (apiVersion 34)
+       * y Kino le pide el video a los resolutores instalados; las
+       * pistas de la despensa viajan al lado (Kino las conserva). Sin
+       * resolutor la persona lee el aviso honesto de Kino. */
+      if (directa && directa.embed) {
+        const streamEmb = {
+          embed: directa.embed,
+          referer: directa.referer || (BASE_NKS + '/'),
+          label: 'NekoStream',
+          expiresInSeconds: 1800
+        };
+        if (directa.subs && directa.subs.length) {
+          streamEmb.subtitles = directa.subs.map(function (x) {
+            if (x && x.text) return { lang: 'es', text: x.text, format: 'vtt' };
+            return { lang: 'es', url: x.url, format: x.format };
+          });
+        }
+        log('nks resolve: embed entregado al resolutor de Kino [proveedor ' + String(directa.como || '') + ']' + (directa.subs && directa.subs.length ? ' + ' + directa.subs.length + ' pista(s) ES' : ''));
+        return streamEmb;
+      }
       confDirecta = (directa && directa.confesiones) || '';
       log('nks: vía directa sin video' + (confDirecta ? ' (' + confDirecta.slice(0, 200) + ')' : ''));
     } catch (eD) {
@@ -10844,7 +10932,36 @@ async function search(query) {
       salida.push(it);
     }
   }
-  if (fallos === fuentes.length) {
+  /* v0.9.44 «EL CATÁLOGO TIENE MEMORIA»: antes del veredicto, la
+   * búsqueda consulta el catálogo local de Kino — las tarjetas que el
+   * home y las hojas ya indexaron se encuentran AL INSTANTE, sin red,
+   * y la búsqueda sobrevive incluso con todos los sitios caídos. */
+  if (q && catalogoSano()) {
+    try {
+      const rc = await kino.catalog.search({ q: q, limit: 40 });
+      const itemsC = rc && Array.isArray(rc.items) ? rc.items : [];
+      let suma = 0;
+      for (const ic of itemsC) {
+        const d = ic && ic.data && typeof ic.data === 'object' ? ic.data : null;
+        const refC = d && typeof d.ref === 'string' ? d.ref : '';
+        if (!refC || vistos.has(refC)) continue;
+        const it = {
+          id: String(ic.id || ''),
+          ref: refC,
+          title: String(ic.title || '').slice(0, 200),
+          kind: d.kind === 'movie' ? 'movie' : 'series'
+        };
+        if (d.poster) it.poster = d.poster;
+        vistos.add(refC);
+        salida.push(it);
+        suma++;
+      }
+      if (suma) log('búsqueda «' + q + '»: +' + suma + ' del catálogo local de Kino');
+    } catch (eCat) {
+      log('búsqueda: catálogo falló', (eCat && eCat.message) || String(eCat));
+    }
+  }
+  if (!salida.length && fallos === fuentes.length) {
     if (ultimoError && ultimoError.userMessage) throw ultimoError;
     throw kino.error('unavailable', 'ninguna fuente respondió', {
       userMessage: 'Ninguna fuente de anime respondió la búsqueda.'
@@ -11054,6 +11171,16 @@ async function homeUnaVez() {
     });
   }
   if (filas.length) casaGuarda(filas, tardonas ? 180000 : undefined);
+  /* v0.9.44: la cosecha del home también alimenta el catálogo SQLite
+   * (se auto-limita a una pasada cada 6 h; el await es de Kino local,
+   * milisegundos, y no se espera: se suelta y que corra). */
+  if (filas.length) {
+    const planas = [];
+    for (const fila of filas) {
+      if (Array.isArray(fila.items)) for (const it of fila.items) planas.push(it);
+    }
+    catalogoIndexar(planas).catch(() => {});
+  }
   return filas;
 }
 
@@ -11119,7 +11246,12 @@ function pantallaSumaOla(fkey, fuenteId, filasOla, f) {
 async function browse(ref, cursor) {
   for (const f of Object.values(FUENTES)) {
     const hoja = await f.hoja(ref, cursor);
-    if (hoja) return hoja;
+    if (hoja) {
+      /* v0.9.44: hojear el catálogo también indexa (con el tope de
+       * 6 h de catalogoIndexar, hojear no cuesta writes extra). */
+      if (Array.isArray(hoja.items) && hoja.items.length) catalogoIndexar(hoja.items).catch(() => {});
+      return hoja;
+    }
   }
   throw kino.error('not_found', 'esa fila ya no existe');
 }
@@ -13040,4 +13172,215 @@ async function job(ctx) {
   return { avisado: true, titulos: distintos.length, texto: texto.slice(0, 60) };
 }
 
-export { search, home, browse, episodes, details, resolve, screen, screenEvent, image, action, job };
+/* ============================================================
+ * v0.9.44 «LA PONDEROSA HERENCIA DEL SDK»: las puertas nuevas.
+ * Todo entra por enhancements: la base sigue en apiVersion 20 y un
+ * Kino viejo ignora lo que no conoce (jamás rechaza por eso).
+ * ============================================================ */
+
+/* (1) EL ROL RESOLUTOR (apiVersion 34): Kino le pasa a AniJing la
+ * PÁGINA de un servidor de video (suyo o de OTRO plugin) y le pide el
+ * video. Contrato: responder {streams:[{url,...}], error?} y streams:[]
+ * DE INMEDIATO (sin fetch) para una página desconocida — Kino sondea
+ * varias páginas barato y cuenta con nuestra palabra. Solo abrimos
+ * hosters que ya sabemos abrir (detectarTipo sobre la URL); el
+ * multiserver propio no, porque necesita el navegador oculto. */
+async function proto_resolver_resolve(arg) {
+  const url = arg && typeof arg.url === 'string' ? arg.url.trim() : '';
+  if (!/^https?:\/\//i.test(url)) return { streams: [] };
+  const tipo = detectarTipo('', url);
+  if (!tipo || tipo === 'generic' || tipo === 'multi') return { streams: [] };
+  const fn = EXTRACTORES[tipo];
+  if (typeof fn !== 'function') return { streams: [] };
+  try {
+    const st = await fn(url);
+    if (!st || typeof st.url !== 'string' || !/^https?:\/\//i.test(st.url)) {
+      return { streams: [], error: 'la página no confesó video' };
+    }
+    const s = { url: st.url, server: TIPO_ETIQUETA[tipo] || tipo };
+    /* el referer que el extractor ya sabe que el video exige; viaja
+     * como string (el protocolo no tiene mapas: los headers crudos
+     * no pasan la revisión del contrato). */
+    const ref = st.headers && st.headers.Referer;
+    if (typeof ref === 'string' && ref) s.referer = ref;
+    log('resolutor: ' + tipo + ' abierto para otra puerta (' + url.slice(0, 90) + ')');
+    return { streams: [s] };
+  } catch (e) {
+    return { streams: [], error: String((e && e.message) || e).slice(0, 120) };
+  }
+}
+
+/* (2) EL TRÁILER (apiVersion 40): Kino lo pregunta UNA vez por serie,
+ * en su propio carril (10 s), y un fallo no es nada (sin botón, sin
+ * error). Regla de la guía: las sources deben ser mp4/HLS en hosts
+ * PROPIOS — YouTube no sirve, y es lo único que traen hoy las fichas
+ * de NekoStream y AnimeAV1, así que lo honesto es null. El día que una
+ * fuente sirva su propio mp4 cerca del «Ver tráiler», el botón nace
+ * solo. La respuesta (null incluido) se cachea 7 días por ref. */
+function trailerCache(ref) {
+  try {
+    const c = kino.storage.get('ajTrailer:' + VERSION + ':' + ref);
+    if (c && c.t && Date.now() - c.t < 7 * 24 * 60 * 60 * 1000) return c;
+  } catch (e) {}
+  return null;
+}
+function trailerGuarda(ref, sources) {
+  try {
+    if (String(ref).length > 200) return;
+    kino.storage.set('ajTrailer:' + VERSION + ':' + ref, { t: Date.now(), sources: sources || null });
+  } catch (e) {}
+}
+function trailerUrlValida(u) {
+  const s = String(u || '').trim();
+  if (!/^https:\/\//i.test(s)) return null;
+  if (/\.(?:mp4|m3u8)(?:[?#]|$)/i.test(s)) return s;
+  return null;
+}
+async function trailer(ref) {
+  const p = partirRef(ref);
+  if (!p || !p.partes[0]) return null;
+  const cache = trailerCache(ref);
+  if (cache) {
+    if (cache.sources && cache.sources.length) return { sources: cache.sources, expiresInSeconds: 7 * 24 * 3600 };
+    return null;
+  }
+  const fuentes = [];
+  try {
+    if (p.fuente === 'av1') {
+      const raiz = await datosDe('/media/' + p.partes[0] + '/__data.json');
+      const media = raiz && raiz.media && typeof raiz.media === 'object' ? raiz.media : null;
+      const u = trailerUrlValida(media ? media.trailer : null);
+      if (u) fuentes.push({ url: u });
+    } else if (p.fuente === 'nks') {
+      const r = await traerNksPaciente('/es/anime/' + p.partes[0]);
+      if (r && r.ok && r.text) {
+        const pag = String(r.text);
+        const pos = pag.search(/tr[iíá]iler/i);
+        if (pos >= 0) {
+          /* solo un video en host propio CERCA de la palabra tráiler:
+           * los mp4 de otra parte de la ficha son episodios, no
+           * tráileres — no se inventa un botón con video ajeno. */
+          const ventana = pag.slice(Math.max(0, pos - 1500), pos + 1500);
+          const cand = ventana.match(/https?:\/\/[^"'\s\\]+/g) || [];
+          for (const v of cand) {
+            const u = trailerUrlValida(v);
+            if (u) { fuentes.push({ url: u }); break; }
+          }
+        }
+      }
+    }
+  } catch (e) {
+    log('trailer falló (' + p.fuente + ')', (e && e.message) || String(e));
+  }
+  const sources = fuentes.slice(0, 8);
+  trailerGuarda(ref, sources);
+  if (!sources.length) return null;
+  return { sources: sources, expiresInSeconds: 7 * 24 * 3600 };
+}
+
+/* (3) EL WIDGET DE LA PANTALLA DE INICIO (apiVersion 35): hasta 6
+ * títulos del riel «Sigue por aquí» para el widget genérico de Kino en
+ * el teléfono. Kino lo llama como un job (20 s, nunca «No responde») y
+ * el toque abre el título en AniJing como go.title con el MISMO ref. */
+async function widget() {
+  const items = siguesPantalla().slice(0, 6).map(function (s) {
+    const o = {
+      title: String(s.title || '').slice(0, 60),
+      ref: String(s.ref || ''),
+      kind: 'series'
+    };
+    const ep = Array.isArray(s.badges) && s.badges.length ? String(s.badges[0]) : '';
+    if (ep) o.subtitle = ep.slice(0, 60);
+    if (typeof s.poster === 'string' && /^https:\/\//i.test(s.poster)) o.image = s.poster.slice(0, 2048);
+    return o;
+  }).filter(function (o) { return o.title && o.ref; });
+  return { title: 'Sigue viendo en AniJing', items: items };
+}
+
+/* (4) EL CATÁLOGO SQLITE (apiVersion 13, declarativo): kino.catalog
+ * guarda hasta 100.000 ítems en la base de Kino y busca por nosotros.
+ * El home indexa las tarjetas que ve (a lo más cada 6 h) y la búsqueda
+ * consulta el catálogo local: lo ya visto se encuentra al instante y
+ * sin red, incluso cuando todos los sitios fallan. */
+function catalogoSano() {
+  try {
+    return !!(kino.catalog && typeof kino.catalog === 'object' &&
+      typeof kino.catalog.upsert === 'function' && typeof kino.catalog.search === 'function');
+  } catch (e) { return false; }
+}
+function catalogoIdDe(ref) {
+  const p = partirRef(ref);
+  if (!p || !p.fuente || !p.partes[0]) return null;
+  const id = (p.fuente + '-' + p.partes[0]).replace(/[^A-Za-z0-9._~-]/g, '').slice(0, 120);
+  return id || null;
+}
+async function catalogoIndexar(items) {
+  if (!catalogoSano() || !Array.isArray(items) || !items.length) return;
+  try {
+    const tPrev = kino.storage.get('ajCatalogo:t');
+    if (tPrev && Date.now() - tPrev < 6 * 60 * 60 * 1000) return;
+  } catch (eT) {}
+  const lot = [];
+  const vistos = {};
+  for (const it of items) {
+    if (!it || typeof it.ref !== 'string' || !it.ref || typeof it.title !== 'string' || !it.title) continue;
+    const id = catalogoIdDe(it.ref);
+    if (!id || vistos[id]) continue;
+    vistos[id] = true;
+    const data = { ref: String(it.ref).slice(0, 200), kind: it.kind === 'movie' ? 'movie' : 'series' };
+    if (typeof it.poster === 'string' && /^https?:\/\//i.test(it.poster)) data.poster = it.poster.slice(0, 500);
+    lot.push({ id: id, title: it.title.slice(0, 300), sort: Date.now(), data: data });
+  }
+  if (!lot.length) return;
+  try {
+    for (let i = 0; i < lot.length; i += 500) {
+      await kino.catalog.upsert(lot.slice(i, i + 500));
+    }
+    kino.storage.set('ajCatalogo:t', Date.now());
+    log('catálogo: ' + lot.length + ' tarjetas indexadas en el catálogo de Kino');
+  } catch (eC) { log('catálogo: indexar falló', (eC && eC.message) || String(eC)); }
+}
+
+/* (5) EL HUECO DEL REPRODUCTOR (apiVersion 23/38): una marca de texto
+ * (fuente + episodio) y un botón «Saltar intro» (85 s), solo en
+ * títulos PROPIOS y solo overlay (nada fijo: sin línea de
+ * consentimiento). En títulos ajenos, canales en vivo o sin contexto:
+ * nada. El «siguiente episodio» NO es posible por hueco: el play del
+ * contrato solo acepta movie/music/podcast, una serie no es un título
+ * que reproducir; mejor no prometerlo. */
+function playerSlot(context) {
+  try {
+    if (!context || context.foreign || context.live || !context.kind) return { items: [] };
+    const ref = typeof context.ref === 'string' ? context.ref : '';
+    const p = partirRef(ref);
+    if (!p || !FUENTES[p.fuente]) return { items: [] };
+    const f = FUENTES[p.fuente];
+    const items = [];
+    let texto = 'AniJing · ' + (f.etiqueta || p.fuente);
+    if (typeof context.episode === 'number' && context.episode >= 1) texto += '\nEP ' + context.episode;
+    else if (context.kind === 'movie') texto += '\nPelícula';
+    items.push({ id: 'ajmarca', text: texto });
+    if (context.kind === 'episode' || context.kind === 'movie') {
+      items.push({ id: 'ajintro', label: 'Saltar intro' });
+    }
+    return { items: items, refreshMs: 30000 };
+  } catch (e) {
+    return { items: [] };
+  }
+}
+function playerSlotAction(p) {
+  try {
+    const id = p && typeof p.id === 'string' ? p.id : '';
+    const context = p && p.context ? p.context : null;
+    if (id !== 'ajintro' || !context || context.foreign || context.live) return {};
+    if (typeof context.positionMs !== 'number' || !Number.isFinite(context.positionMs)) return {};
+    /* 85 s: el intro clásico de anime; el salto es desde la posición
+     * actual (seekToMs absoluto). Solo el toque de la persona lo
+     * dispara y Kino aplica su compuerta (un salto por segundo). */
+    return { player: { seekToMs: Math.max(0, Math.round(context.positionMs)) + 85000 } };
+  } catch (e) {
+    return {};
+  }
+}
+
+export { search, home, browse, episodes, details, resolve, screen, screenEvent, image, action, job, trailer, widget, playerSlot, playerSlotAction, proto_resolver_resolve };
