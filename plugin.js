@@ -1384,7 +1384,20 @@
  * demás (películas y tres géneros) vive en su pantalla propia. El
  * resto del plugin va igual: sillas, olas, despensas, campanas y el
  * job de avisos de la 0.9.30 intactos. */
-const VERSION = '0.9.32';
+/* v0.9.33 «LA COSECHA VECINA»: el teléfono confesó los pecados de la
+ * cosecha de NekoStream — pósters clonados en la fila y títulos
+ * cruzados: la ventana por anclas sangraba a la tarjeta vecina.
+ * (1) LA TARJETA NACE DEL TÍTULO: cada <strong> toma el ancla
+ * /es/anime/<id> y el póster /imagenes/<hash> MÁS CERCANOS mirando
+ * a ambos lados, y un hash repetido 3+ veces es el póster de
+ * relleno del sitio («Sin miniatura»): no se usa antes que clonar
+ * la fila. (2) LA FICHA DECLARA SU PÓSTER en og:image antes que el
+ * primer hash de la página. (3) LA CAPTURA CONFIESA: presupuestos
+ * propios para el m3u8 firmado que llega tarde y SONDA en el
+ * Registro — cuántas peticiones vio cada pasada y cómo eran. El
+ * resto del plugin va igual: sillas, olas, despensas, campanas y
+ * el job de avisos de la 0.9.30 intactos. */
+const VERSION = '0.9.33';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -9563,56 +9576,63 @@ function nksPosterEn(ventana) {
   return p ? absolutizar(p, BASE_NKS) : '';
 }
 
-/* v0.9.32: el título de la tarjeta viaja en <strong> (Brave lo
- * confesó en sus snippets); el orden de sondas es strong → h1-4 →
- * title/aria-label → alt, y los textos de los BOTONES no son
- * títulos («Ver todos», «Reproducir», «Más información»,
- * «Episodio N»). */
-const NKS_TITULO_MALO = /^(ver todos|reproducir|m[aá]s informaci[oó]n|episodio\s+\d+)$/i;
+/* v0.9.33: el título de la tarjeta viaja en <strong> (Brave lo
+ * confesó en sus snippets) y los textos de los BOTONES no son
+ * títulos; la lista creció con lo que traen las fichas («Ver
+ * ahora», «Ver tráiler») y el reproductor («Siguiente episodio»).
+ * Las sondas title/aria-label/alt se fueron: eran las que tomaban
+ * el título del vecino. */
+const NKS_TITULO_MALO = /^(ver todos|ver ahora|ver tr[aá]iler|ver m[aá]s|reproducir|m[aá]s informaci[oó]n|siguiente episodio|episodio anterior|episodio\s+\d+|cargar m[aá]s|limpiar filtros|todos los g[eé]neros|resultados)$/i;
 
-function nksTituloEn(ventana) {
-  const v = String(ventana || '');
-  const sondas = [];
-  const strong = /<strong[^>]*>([\s\S]{1,300}?)<\/strong>/i.exec(v);
-  if (strong) sondas.push(strong[1]);
-  const tit = /<h[1-4][^>]*>([\s\S]{1,300}?)<\/h[1-4]>/i.exec(v);
-  if (tit) sondas.push(tit[1]);
-  const ta = /(?:title|aria-label)\s*=\s*["']([^"']{2,300})["']/i.exec(v);
-  if (ta) sondas.push(ta[1]);
-  const al = /alt\s*=\s*["']([^"']{2,300})["']/i.exec(v);
-  if (al) sondas.push(al[1]);
-  for (const s of sondas) {
-    const t = limpio(s);
-    if (t && t.length >= 2 && !NKS_TITULO_MALO.test(t)) return t.slice(0, 200);
-  }
-  return '';
-}
-
-/* v0.9.32: la cosecha de tarjetas es DEFENSIVA — el HTML crudo del
- * sitio no se vio (open_url solo entrega texto extraído): cada ancla
- * /es/anime/<id> es una tarjeta, la ventana mira 1200 atrás (el
- * póster puede preceder al ancla) hasta el ancla siguiente, y la
- * sonda del log confiesa lo que pescó para el Registro de Kino. */
+/* v0.9.33 «LA COSECHA VECINA»: el teléfono confesó que la cosecha por
+ * anclas SANGRABA entre tarjetas — la ventana de ±1200 tomaba el
+ * título del vecino y su póster (y el de relleno del sitio repetido
+ * en toda la fila). La tarjeta ahora nace del <strong> del título,
+ * el único elemento propio de cada tarjeta: el ancla /es/anime/<id>
+ * y el póster /imagenes/<hash> se toman MÁS CERCANOS al strong
+ * mirando a ambos lados. Un hash repetido 3+ veces en la página es
+ * el póster de relleno del sitio («Sin miniatura»): se ignora antes
+ * que clonarlo en toda la fila; sin hash propio la tarjeta queda
+ * gris, que es la confesión honesta. */
 function nksTarjetas(html) {
   const src = String(html || '');
   const anclas = [];
-  const re = /<a\b[^>]*href\s*=\s*["']\/es\/anime\/(\d+)["'][^>]*>/gi;
+  const reA = /<a\b[^>]*href\s*=\s*["']\/es\/anime\/(\d+)["'][^>]*>/gi;
   let m;
-  while ((m = re.exec(src))) anclas.push({ id: m[1], idx: m.index });
+  while ((m = reA.exec(src))) anclas.push({ id: m[1], idx: m.index });
+  const posters = [];
+  const veces = {};
+  const reP = /\/imagenes\/([0-9a-f]{32,128})/gi;
+  while ((m = reP.exec(src))) {
+    posters.push({ hash: m[1], idx: m.index });
+    veces[m[1]] = (veces[m[1]] || 0) + 1;
+  }
   const items = [];
   const vistos = {};
   let conPoster = 0;
-  for (let i = 0; i < anclas.length; i++) {
-    const a = anclas[i];
-    if (vistos[a.id]) continue;
-    const hasta = i + 1 < anclas.length ? anclas[i + 1].idx : Math.min(src.length, a.idx + 2200);
-    const ventana = src.slice(Math.max(0, a.idx - 1200), hasta);
-    const titulo = nksTituloEn(src.slice(a.idx, hasta));
-    if (!titulo) continue;
-    vistos[a.id] = true;
-    const item = { id: 'nks-' + a.id, ref: 'nks:' + a.id, title: titulo, kind: 'series' };
-    const poster = nksPosterEn(ventana);
-    if (poster) { item.poster = poster; conPoster++; }
+  const reS = /<strong[^>]*>([\s\S]{1,300}?)<\/strong>/gi;
+  while ((m = reS.exec(src))) {
+    const titulo = limpio(m[1]);
+    if (!titulo || titulo.length < 2 || NKS_TITULO_MALO.test(titulo)) continue;
+    const ini = m.index;
+    const fin = m.index + m[0].length;
+    let ancla = null;
+    let dAncla = 2501;
+    for (let i = 0; i < anclas.length; i++) {
+      const d = anclas[i].idx >= fin ? anclas[i].idx - fin : ini - anclas[i].idx;
+      if (d < dAncla) { dAncla = d; ancla = anclas[i]; }
+    }
+    if (!ancla || vistos[ancla.id]) continue;
+    vistos[ancla.id] = true;
+    const item = { id: 'nks-' + ancla.id, ref: 'nks:' + ancla.id, title: titulo.slice(0, 200), kind: 'series' };
+    let dPoster = 2501;
+    for (let i = 0; i < posters.length; i++) {
+      const p = posters[i];
+      if (veces[p.hash] >= 3) continue;
+      const d = p.idx >= fin ? p.idx - fin : ini - p.idx;
+      if (d < dPoster) { dPoster = d; item.poster = BASE_NKS + '/imagenes/' + p.hash; }
+    }
+    if (item.poster) conPoster++;
     items.push(item);
   }
   log('nks: ' + items.length + ' tarjetas (' + conPoster + ' con póster)');
@@ -9647,7 +9667,11 @@ function nksInfoSerie(html) {
     if (label && generos.indexOf(label) === -1) generos.push(label);
   }
   if (generos.length) serie.genres = generos;
-  const poster = nksPosterEn(src);
+  /* v0.9.33: og:image es el póster que la ficha declara de sí misma;
+   * el primer hash de la página puede ser del chrome o del relleno. */
+  const ogi = /property\s*=\s*["']og:image["'][^>]*content\s*=\s*["']([^"']+)["']/i.exec(src)
+    || /content\s*=\s*["']([^"']+)["'][^>]*property\s*=\s*["']og:image["']/i.exec(src);
+  const poster = ogi ? absolutizar(ogi[1], BASE_NKS) : nksPosterEn(src);
   if (poster) serie.poster = poster;
   return serie;
 }
@@ -9698,6 +9722,65 @@ function nksCaminoDe(ref) {
     return site ? '/es/catalogo/' + site : '';
   }
   return '';
+}
+
+/* v0.9.33: la captura del reproductor se quedó sin presupuesto para
+ * el m3u8 firmado (llega tarde a la boca del navegador oculto).
+ * Presupuestos propios y SONDA: cada pasada confiesa en el Registro
+ * cuántas peticiones vio y cómo eran, y si el video no aparece el
+ * error interno lleva el mismo resumen — curar sin adivinar. */
+function nksSonda(pag) {
+  if (!pag) return 'sin página';
+  const media = pag.media || [];
+  const reqs = pag.requests || [];
+  const muestra = [];
+  const todos = media.concat(reqs);
+  for (let i = 0; i < todos.length && muestra.length < 3; i++) {
+    if (todos[i] && todos[i].url) muestra.push(String(todos[i].url).slice(0, 130));
+  }
+  return media.length + ' media, ' + reqs.length + ' req' + (muestra.length ? ' · ' + muestra.join(' · ') : ' vacío');
+}
+
+async function nksCapturar(url) {
+  const headers = { Referer: BASE_NKS + '/' };
+  let pag1 = null;
+  try {
+    pag1 = await kino.browser.capture(url, {
+      timeoutMs: Math.min(28000, Math.max(6000, queda() - 3000)),
+      headers: headers
+    });
+  } catch (e) {
+    const code = String((e && e.code) || '');
+    if (code === 'not_allowed' || code === 'browser_unavailable') CAP_OFF = true;
+    throw new Error('captura falló' + (code ? ' [' + code + ']' : '') + ': ' + String((e && e.message) || e).slice(0, 120));
+  }
+  log('nks sonda 1: ' + nksSonda(pag1));
+  let pick = elegirMedia((pag1 && pag1.media) || []);
+  if ((!pick || !esManifiesto(pick.url, pick.mime)) && queda() > 8000) {
+    if (kino.browser && kino.browser.captureAll) {
+      try {
+        const pag2 = await kino.browser.capture(url, {
+          timeoutMs: Math.min(28000, Math.max(6000, queda() - 3000)),
+          captureAll: true,
+          headers: headers
+        });
+        log('nks sonda 2: ' + nksSonda(pag2));
+        const pool = (((pag2 && pag2.media) || []).slice(0)).concat((pag2 && pag2.requests) || []);
+        pick = elegirMedia(pool) || pick;
+      } catch (e) {
+        log('nks: segunda captura falló', (e && e.message) || String(e));
+      }
+    } else {
+      log('nks: este Kino no trae captureAll, sin segunda pasada');
+    }
+  }
+  if (!pick) throw new Error('captura sin video (' + nksSonda(pag1) + ')');
+  const origen = origenDe((pag1 && pag1.finalUrl) || url);
+  return {
+    url: pick.url,
+    mime: mimeDe(pick.url),
+    headers: (pick.headers && Object.keys(pick.headers).length) ? pick.headers : { Referer: origen + '/', 'User-Agent': UA }
+  };
 }
 
 registrarFuente({
@@ -9821,7 +9904,7 @@ registrarFuente({
       });
     }
     try {
-      const medio = await capturar(BASE_NKS + '/es/reproductor/' + id + '/' + num, 'NekoStream', BASE_NKS);
+      const medio = await nksCapturar(BASE_NKS + '/es/reproductor/' + id + '/' + num);
       return {
         url: medio.url,
         label: 'NekoStream',
@@ -9830,7 +9913,7 @@ registrarFuente({
         headers: medio.headers
       };
     } catch (e) {
-      throw kino.error('unavailable', 'NekoStream: ' + ((e && e.message) || 'captura falló'), {
+      throw kino.error('unavailable', 'NekoStream: ' + String((e && e.message) || 'captura falló').slice(0, 300), {
         userMessage: 'No se pudo traer el video de NekoStream. Inténtalo de nuevo en un momento.'
       });
     }
