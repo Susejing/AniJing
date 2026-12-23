@@ -1,7 +1,7 @@
 {
   "id": "anijing",
   "name": "AniJing",
-  "version": "0.9.49",
+  "version": "0.9.50",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "Anijing es tu espacio ideal para descubrir, explorar y disfrutar de tus animes favoritos. Accede a un amplio catálogo de contenido desde diferentes fuentes,",
@@ -510,7 +510,7 @@
   },
   "signature": {
     "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
-    "value": "30e875986f919d24e44e86ec6b5a56dde461e7833ad0c320ac757d2dfdf6d20acff90966f4d262f251cee1a24f61692e0dd6f80f7a6e110f4090b1d29e19ac03"
+    "value": "b1de8720b8b95694454105c2f1bd78fe323a36ee4417ef11c757a569f057f5b359a528e634f04f1d92d2964a6e474a1b1dcecd87df28c541f8c28cddc027890f"
   },
   "jobs": [
     {
