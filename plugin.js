@@ -1,5 +1,20 @@
 // desde AnimeAV1, MonosChinos y LataAnime, con extractores para todos sus servidores.
 // Repositorio: https://github.com/Susejing/AniJing
+// v0.9.51 «LA LLAVE DEL EPISODIO»: el log real de la 0.9.50 (16:23-16:26)
+// trajo LA sentencia que faltaba de EAS: el censo v3 del contexto mostró
+// que la página del episodio declara DOS ids — data-anime-id="4687"
+// (la serie) y data-episode-id="71704" (EL EPISODIO; 71931 y 29324 en
+// las otras dos series probadas) — y el iframe mudo #iframe-embed se
+// arma en el navegador con el del EPISODIO. La 0.9.50 probó la puerta
+// servers?episodeId= con el id de la SERIE (4687, el único que
+// cosechaba el embudo) y respondió 404 en las tres series; la lista
+// también 404, las capturas no vieron video y el error honesto «no
+// declaró servidores» salió como debía. La cura es una sola puerta
+// antes que todas: si la página declara data-episode-id, servers
+// directo se prueba PRIMERO con ÉL — es la llave que usa el propio
+// sitio. Si abre, el video sale SIN embudo y SIN captura; si no abre,
+// todo lo demás sigue igual (embudo de serie, puerta directa,
+// capturas, error con DNI).
 // v0.9.50 «LA PUERTA DIRECTA»: el primer log real de EAS con la 0.9.49
 // (16:06-16:08) sentenció tres cosas: los EPISODIOS sirven (8/8,
 // 27/27, la ficha declara y la lista se genera) pero el RESOLVE no,
@@ -1677,7 +1692,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.50';
+const VERSION = '0.9.51';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -5179,6 +5194,33 @@ async function easServersDe(html) {
  * data-number=N. */
 async function easServersPorListado(slug, num, texto) {
   const plano = String(texto || '');
+  /* v0.9.51 «LA LLAVE DEL EPISODIO»: la página declara el id del
+   * EPISODIO (data-episode-id, el que usa el propio sitio para armar
+   * el iframe #iframe-embed) — la puerta servers se prueba PRIMERO
+   * con ÉL, antes que nada: es una sola petición y, si abre, ni el
+   * embudo ni la captura hacen falta. */
+  const epIdM = /\bdata-episode-id\s*=\s*["'](\d+)["']/i.exec(plano);
+  if (epIdM) {
+    log('eas: la página declara el id del EPISODIO ' + epIdM[1] + ' — la puerta servers se prueba con ÉL primero');
+    let rEp = null;
+    try {
+      rEp = await traer(BASE_EAS + '/ajax/v2/episode/servers?episodeId=' + epIdM[1], { headers: EAS_AJAX, timeoutMs: 9000 });
+    } catch (eEp) { rEp = null; }
+    if (rEp && rEp.ok && rEp.text) {
+      let planoEp = rEp.text;
+      try {
+        const jsEp = JSON.parse(rEp.text);
+        if (jsEp && typeof jsEp.html === 'string' && jsEp.html) planoEp = jsEp.html;
+      } catch (eJ3) {}
+      if (/\bdata-(?:type|id)\s*=/i.test(planoEp)) {
+        log('eas: la puerta del EPISODIO ' + epIdM[1] + ' ABRIÓ — embeds a la vista');
+        return await easServersDePlano(planoEp);
+      }
+      log('eas: la puerta del EPISODIO ' + epIdM[1] + ' status 200 pero sin embeds');
+    } else {
+      log('eas: la puerta del EPISODIO ' + epIdM[1] + ' status ' + (rEp ? rEp.status : 'sin respuesta'));
+    }
+  }
   /* mismos cosechadores de ids de serie que episodios() */
   const candidatos = [];
   const meterId = function (v) {
