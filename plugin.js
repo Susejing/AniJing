@@ -1,5 +1,40 @@
 // desde AnimeAV1, MonosChinos y LataAnime, con extractores para todos sus servidores.
 // Repositorio: https://github.com/Susejing/AniJing
+// v0.9.46 «EL CARTEL DE VERDAD»: la 0.9.45 fue tímida — el usuario la
+// probó en NekoStream y no vio nada de la vitrina (los destacados solo
+// armaban en «Todas»/«av1», el mosaico pedía géneros que nks no tiene,
+// la cinta solo vivía en «Todas», y el campo de búsqueda con su Row de
+// botones seguía arriba, nada que ver con la referencia de TeleLatino).
+// Esta ronda cambia la CARA entera del Inicio, SIN tocar la capa de
+// datos (olas, bodega, tope de 55 KB intactos):
+// (1) APPBAR DE VERDAD (apiVersion 19, base 20 ✓): mergeWithKinoBar
+//     dense — el título «AniJing» fundido en la barra de Kino, la X
+//     que cierra a la izquierda y a la derecha LUPA (go.searchScreen:
+//     Kino abre SU pantalla de búsqueda) y TUNE (el selector de
+//     fuentes de siempre, evento «fuentes»). La Row «Buscar / Elegir
+//     fuente» y el TextField ajq SE RETIRAN del cuerpo (los eventos
+//     siguen atendidos por compatibilidad).
+// (2) TABBAR DE MUNDOS ARRIBA (TabBar del contrato): Inicio | Anime |
+//     Donghua | Explorar. Anime = el catálogo completo de AnimeAV1
+//     ('av1-catalogo'), Donghua = la lista de MundoDonghua
+//     ('md-todas'), en titleGrid nativo paginado (onEndReached
+//     «mundoMas», SIN scroll alrededor: el patrón gridPage de
+//     TeleLatino — un titleGrid que pagina dentro de un scroll lo
+//     dibuja plano y el D-pad nunca pide más), compactador SLIM de
+//     ~100 B por tarjeta, página de 40, tope de 120 por el tope de
+//     estado, error honesto con Reintentar.
+// (3) HÉROE SIEMPRE: los destacados de AnimeAV1 se arman para TODA
+//     fuente (antes solo «Todas»/«av1») y la bodega vieja se remienda
+//     al vuelo si no trae lista; elegirFuente/fuente ahora viajan con
+//     su array de heroes (antes solo el hero solitario).
+// (4) CINTA DE FUENTES SIEMPRE: en «Todas» mosaico de géneros + cinta
+//     (donde haya géneros), y en las fuentes sin géneros (nks, mc...)
+//     la cinta sola — nunca más una pantalla sin arte de navegación.
+// (5) EXPLORAR: todos los géneros de av1 en mosaico y al tocar uno su
+//     catálogo en grid de UNA página (el patrón filterPage), con su
+//     «← Géneros» para volver.
+// Emisión y Noticias quedan igual (NavigationBar de abajo); la TabBar
+// de mundos solo vive en Inicio.
 // v0.9.45 «LA CARA NUEVA DE LA VITRINA»: el Inicio se viste de cine —
 // el patrón de la pantalla de TeleLatino (xuper-plugin/kino-plugin-
 // telelatino) pintado al estilo de la casa, SIN tocar la capa de
@@ -1537,7 +1572,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.45';
+const VERSION = '0.9.46';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -11796,6 +11831,13 @@ async function cargarPantalla(fuente, saltarCache) {
         } catch (eM3) {}
       }
       log('pantalla «' + fkey + '» servida de caché (' + g.datos.filas.length + ' filas)');
+      /* v0.9.46: la bodega vieja no traía lista de destacados — se
+       * remienda al vuelo para que el héroe exista SIEMPRE, venga de
+       * donde venga la pantalla. */
+      if (!Array.isArray(g.datos.heroes) || !g.datos.heroes.length) {
+        try { g.datos.heroes = await heroesDeAv1(4); }
+        catch (eH) { g.datos.heroes = []; }
+      }
       return g.datos;
     }
   } catch (eS) {}
@@ -11891,11 +11933,12 @@ async function cargarPantalla(fuente, saltarCache) {
   /* v0.6.97 «EL CARRUSEL DE LA VITRINA»: hasta 4 destacados con UNA
    * lectura (datosDe despensa); el primero queda de hero como siempre
    * y la lista completa viaja en el estado para el carrusel. */
+  /* v0.9.46 «EL HÉROE SIEMPRE»: los destacados de AnimeAV1 se arman
+   * para TODA fuente (la 0.9.45 los encerraba en «Todas»/«av1» y la
+   * vitrina de NekoStream nacía pelada). */
   let heroes = [];
-  if (fuente === 'todas' || fuente === 'av1') {
-    try { heroes = await heroesDeAv1(4); }
-    catch (eH) { heroes = []; log('los destacados fallaron', (eH && eH.message) || String(eH)); }
-  }
+  try { heroes = await heroesDeAv1(4); }
+  catch (eH) { heroes = []; log('los destacados fallaron', (eH && eH.message) || String(eH)); }
   const hero = heroes[0] || null;
   /* v0.6.55: el tope sube — se arma con 16/12/8/6/4 tarjetas por riel
    * y se queda con la PRIMERA versión que quepa bajo 55 KB (pasarse del
@@ -12142,7 +12185,10 @@ function headingAj(es, en) {
 function mosaicoExplora(state, filas) {
   if (!Array.isArray(filas) || !filas.length) return [];
   const fuente = fuenteDePantalla(state);
-  const generos = fuente !== 'todas' ? generosDeFuente(fuente) : [];
+  const salida = [];
+  /* v0.9.46: donde haya géneros va el mosaico (en cualquier fuente,
+   * no solo «Todas»)… */
+  const generos = generosDeFuente(fuente);
   if (generos.length) {
     const ROLES = ['primaryContainer', 'surfaceVariant'];
     const ficha = function (ref, label, activa, i) {
@@ -12161,14 +12207,14 @@ function mosaicoExplora(state, filas) {
     const fichas = [ficha('', 'Todos', !sel, 0)].concat(
       generos.slice(0, 8).map(function (g, i) { return ficha(g.ref, g.label, sel === g.ref, i + 1); })
     );
-    return [
-      headingAj('Explora por género', 'Explore by genre'),
-      { type: 'GridView', key: 'mosaicoGeneros', columns: 2, gap: 8, children: fichas }
-    ];
+    salida.push(headingAj('Explora por género', 'Explore by genre'));
+    salida.push({ type: 'GridView', key: 'mosaicoGeneros', columns: 2, gap: 8, children: fichas });
   }
-  if (fuente !== 'todas') return [];
-  /* la cinta de fuentes: el arte sale del propio estado — el póster
-   * de la primera tarjeta que cada fuente aportó a «Todas». */
+  /* v0.9.46 «LA CINTA SIEMPRE»: …y la cinta de fuentes viaja en
+   * TODA fuente (la 0.9.45 la encerraba en «Todas» y una pantalla
+   * sin géneros quedaba pelada). El arte sale del propio estado — el
+   * póster de la primera tarjeta que cada fuente aportó; las que no
+   * pusieron nada van con su etiqueta sola. */
   const primera = {};
   for (const fila of filas) {
     const fid = fila.fuente || '';
@@ -12198,10 +12244,9 @@ function mosaicoExplora(state, filas) {
       children: [{ type: 'Stack', height: 96, children: hijos }]
     };
   });
-  return [
-    headingAj('Explora las fuentes', 'Explore the sources'),
-    { type: 'SingleChildScrollView', key: 'cintaFuentes', direction: 'horizontal', gap: 8, children: fichas2 }
-  ];
+  salida.push(headingAj('Explora las fuentes', 'Explore the sources'));
+  salida.push({ type: 'SingleChildScrollView', key: 'cintaFuentes', direction: 'horizontal', gap: 8, children: fichas2 });
+  return salida;
 }
 
 /* EL TOP 10 DE LA CASA: el riel más surtido sube al podio — número
@@ -12251,6 +12296,143 @@ function filaTop10(state, filas) {
   };
 }
 
+/* v0.9.46 «EL CARTEL DE VERDAD»: LOS MUNDOS DE LA TABBAR. Anime =
+ * el catálogo completo de AnimeAV1 ('av1-catalogo'), Donghua = la
+ * lista de MundoDonghua ('md-todas'); el grid nativo pagina con
+ * onEndReached «mundoMas» y NO viaja dentro de un scroll (el
+ * patrón gridPage de TeleLatino: un titleGrid que pagina dentro de
+ * un SingleChildScrollView Kino lo dibuja plano y el D-pad nunca
+ * pide más). El compactador SLIM deja cada tarjeta en ~100 B
+ * (solo id/ref/kind/title/poster/año): página de 40, tope de 120
+ * en el estado por el presupuesto de 55 KB. */
+const MUNDOS = {
+  anime: { fuente: 'av1', ref: 'av1-catalogo', titulo: 'Anime' },
+  donghua: { fuente: 'md', ref: 'md-todas', titulo: 'Donghua' }
+};
+
+function compactarMundo(it) {
+  const x = it || {};
+  const o = {
+    id: String(x.id || x.ref || ''),
+    ref: String(x.ref || ''),
+    kind: x.kind === 'movie' ? 'movie' : 'series',
+    title: String(x.title || '').slice(0, 120)
+  };
+  if (typeof x.poster === 'string' && x.poster) o.poster = x.poster;
+  if (typeof x.year === 'string' && /^\d{4}$/.test(x.year)) o.year = x.year;
+  return o;
+}
+
+/* Carga (o suma) una página del mundo. pagina 1 reemplaza, pagina>1
+ * appendo; el fallo es honesto: mundoError pinta su MaterialBanner
+ * con Reintentar y el estado NO pierde lo ya cargado. */
+async function cargarMundo(state, m, pagina) {
+  const def = MUNDOS[m];
+  const pag = Math.max(1, Math.floor(Number(pagina) || 1));
+  if (!def) return { state: Object.assign({}, state, { mundo: m, mundoCargando: false }) };
+  const f = FUENTES[def.fuente];
+  if (!f || typeof f.hoja !== 'function') {
+    return { state: Object.assign({}, state, { mundo: m, mundoDe: m, mundoItems: [], mundoNext: null, mundoCargando: false, mundoError: 'esta fuente no sabe servir este catálogo' }) };
+  }
+  const previos = pag > 1 && state.mundoDe === m && Array.isArray(state.mundoItems) ? state.mundoItems : [];
+  try {
+    const hoja = await f.hoja(def.ref, String(pag));
+    const items = (hoja && Array.isArray(hoja.items) ? hoja.items : []).slice(0, 40).map(compactarMundo);
+    const juntos = previos.concat(items).slice(0, 120);
+    const next = hoja && hoja.next && items.length && juntos.length < 120 ? String(hoja.next) : null;
+    log('mundo «' + m + '» página ' + pag + ': ' + items.length + ' tarjetas (' + juntos.length + ' en pantalla)');
+    return {
+      state: Object.assign({}, state, {
+        mundo: m, mundoDe: m,
+        mundoItems: juntos, mundoNext: next,
+        mundoCargando: false, mundoError: false
+      })
+    };
+  } catch (e) {
+    log('mundo «' + m + '» falló', (e && e.message) || String(e));
+    return {
+      state: Object.assign({}, state, {
+        mundo: m, mundoDe: m,
+        mundoItems: previos, mundoNext: null,
+        mundoCargando: false, mundoError: (e && e.userMessage) || 'El catálogo no respondió. Revisa tu conexión.'
+      })
+    };
+  }
+}
+
+/* El cuerpo de un mundo (anime/donghua): SIN scroll alrededor — el
+ * titleGrid flex 1 llena el resto y pagina solo. */
+function cuerpoMundo(state, m) {
+  const def = MUNDOS[m] || { titulo: 'Catálogo' };
+  const cargados = state.mundoDe === m && Array.isArray(state.mundoItems) ? state.mundoItems : null;
+  const nodos = [];
+  if (state.mundoDe === m && state.mundoError) {
+    nodos.push({ type: 'MaterialBanner', text: String(state.mundoError), textEn: String(state.mundoError), action: { label: 'Reintentar', labelEn: 'Retry', onTap: 'mundoRe' } });
+  } else if (!cargados) {
+    nodos.push({ type: 'Skeleton', shape: 'block', height: 220 });
+    nodos.push({ type: 'Skeleton', shape: 'block', height: 220 });
+    nodos.push({ type: 'Skeleton', shape: 'block', height: 220 });
+  } else if (!cargados.length) {
+    nodos.push({ type: 'emptyState', title: 'Nada por ahora', text: 'Este catálogo no trajo títulos en este momento. Vuelve a probar más tarde.', textEn: 'Nothing right now. This catalog brought no titles; try again later.', icon: 'movie' });
+    nodos.push({ type: 'Button', labelText: 'Reintentar', labelTextEn: 'Retry', onPressed: 'mundoRe', alignSelf: 'center' });
+  } else {
+    nodos.push(headingAj(def.titulo + ' · catálogo completo', def.titulo + ' · full catalog'));
+    const grid = {
+      type: 'titleGrid', key: 'mundoGrid-' + m,
+      columns: esTv() ? 6 : 3,
+      items: cargados,
+      flex: 1
+    };
+    if (state.mundoNext) {
+      grid.onEndReached = { event: 'mundoMas' };
+      grid.loadingMore = state.mundoCargando === true;
+    } else {
+      grid.done = true;
+    }
+    nodos.push(grid);
+    if (state.mundoNext) nodos.push({ type: 'Text', text: 'Llega al final de la lista para traer más títulos.', textEn: 'Scroll to the bottom of the list to load more titles.', style: 'caption', padding: 8, textAlign: 'center' });
+  }
+  return { type: 'Column', flex: 1, padding: { compact: 12, medium: 16, expanded: 24 }, gap: 12, children: nodos };
+}
+
+/* El cuerpo de Explorar: todos los géneros de av1 en mosaico y, al
+ * tocar uno, SU catálogo en grid de UNA página (el patrón
+ * filterPage de TeleLatino) con su «← Géneros» para volver. */
+function cuerpoExplorar(state) {
+  const nodos = [];
+  if (state.exploraGenero) {
+    nodos.push({ type: 'TextButton', labelText: '← Todos los géneros', labelTextEn: '← All genres', onPressed: 'exploraAtras' });
+    nodos.push(headingAj(String(state.exploraLabel || 'Género'), String(state.exploraLabel || 'Genre')));
+    const items = Array.isArray(state.exploraItems) ? state.exploraItems : null;
+    if (state.exploraError) {
+      nodos.push({ type: 'MaterialBanner', text: String(state.exploraError), textEn: String(state.exploraError), action: { label: 'Reintentar', labelEn: 'Retry', onTap: { event: 'generoMundo', arg: state.exploraGenero } } });
+    } else if (!items || !items.length) {
+      nodos.push({ type: 'emptyState', title: 'Nada por ahora', text: 'Este género no trajo títulos en este momento. Vuelve a probar más tarde.', textEn: 'Nothing right now. This genre brought no titles; try again later.', icon: 'movie' });
+    } else {
+      nodos.push({ type: 'titleGrid', key: 'exploraGrid', columns: esTv() ? 6 : 3, items: items, done: true });
+    }
+  } else {
+    nodos.push(headingAj('Explora por género', 'Explore by genre'));
+    nodos.push({ type: 'Text', text: 'El catálogo de AnimeAV1, género por género.', textEn: 'The AnimeAV1 catalog, genre by genre.', style: 'caption' });
+    const generos = generosDeFuente('av1');
+    const ROLES = ['primaryContainer', 'surfaceVariant'];
+    const fichas = generos.map(function (g, i) {
+      return {
+        type: 'Card', key: 'exg-' + g.slug, flush: true, radius: 'large',
+        background: ROLES[i % 2],
+        onTap: { event: 'generoMundo', arg: g.ref },
+        children: [{
+          type: 'Column', height: 96, mainAxisAlignment: 'center', crossAxisAlignment: 'center',
+          padding: { x: 8, y: 4 },
+          children: [{ type: 'Text', text: g.label, textEn: g.label, style: 'h5', bold: true, textAlign: 'center', maxLines: 2 }]
+        }]
+      };
+    });
+    if (fichas.length) nodos.push({ type: 'GridView', key: 'exploraGeneros', columns: 2, gap: 8, children: fichas });
+  }
+  return nodos;
+}
+
 async function screen(arg) {
   const a = arg || {};
   const state = a.state && typeof a.state === 'object' ? a.state : {};
@@ -12276,6 +12458,9 @@ async function screen(arg) {
    * que lee la puerta «emision» de AniFeed (qué se emite cada día y a qué
    * hora, datos de AniList). También entra el tema azul de la casa. */
   const tab = state.tab === 'fuentes' ? 'fuentes' : (state.tab === 'noticias' ? 'noticias' : (state.tab === 'emision' ? 'emision' : 'inicio'));
+  /* v0.9.46: el mundo de la TabBar de arriba (solo pinta en Inicio). */
+  const mundo = state.mundo === 'anime' || state.mundo === 'donghua' || state.mundo === 'explorar' ? state.mundo : 'inicio';
+  const pintaInicio = tab === 'inicio' && mundo === 'inicio';
   if (tab === 'fuentes') {
     const actual = fuenteValida(state.fuente) || 'todas';
     cuerpo.push({ type: 'Text', text: 'Elige la fuente del Inicio', textEn: 'Pick the Home source', style: 'h3' });
@@ -12292,6 +12477,10 @@ async function screen(arg) {
     cuerpoNoticias(state, cuerpo);
   } else if (tab === 'emision') {
     cuerpoEmision(state, cuerpo);
+  } else if (!pintaInicio) {
+    /* v0.9.46: un mundo (anime/donghua/explorar) pinta su cuerpo
+     * APARTE (cuerpoMundo/cuerpoExplorar): aquí no se toca «cuerpo»,
+     * que el Inicio de siempre no viaja dos veces. */
   } else if (state.errorPantalla === true) {
     cuerpo.push({ type: 'errorState', title: 'No se pudo cargar', text: 'Ninguna fuente respondió. Revisa tu conexión y vuelve a probar.' });
     cuerpo.push({ type: 'Button', labelText: 'Reintentar', onPressed: 'recargar', alignSelf: 'center' });
@@ -12526,42 +12715,63 @@ async function screen(arg) {
       buttons: [{ label: 'Cerrar', labelEn: 'Close' }]
     });
   }
-  /* v0.9.21: la lupa y el campo solo viven en Inicio; Fuentes y Noticias
-   * pintan su propio encabezado. */
-  const arriba = tab !== 'inicio' ? [] : [
-    /* v0.9.20: los dos botones que vivían en el AppBar ahora viajan
-     * en una Row del cuerpo (la barra nativa de Kino manda arriba). */
-    {
-      type: 'Row',
-      children: [
-        { type: 'TextButton', labelText: 'Buscar', labelTextEn: 'Search', icon: 'search', onPressed: 'buscarLupa' },
-        { type: 'TextButton', labelText: 'Elegir fuente', labelTextEn: 'Pick source', icon: 'tune', onPressed: 'fuentes' }
-      ]
-    },
-    {
-      /* v0.6.36 «El recadero»: el campo de búsqueda de verdad.
-       * El Enter (o su propia lupa) manda la palabra a la búsqueda
-       * de Kino. */
-      type: 'TextField',
-      key: 'ajq',
-      kind: 'search',
-      maxLength: 100,
-      labelText: 'Buscar', labelTextEn: 'Search',
-      hintText: 'Buscar en AniJing (p. ej. grisaia)', hintTextEn: 'Search AniJing (e.g. grisaia)',
-      onSubmitted: 'buscar',
-      trailingIcon: 'search', trailingLabel: 'Buscar', trailingLabelEn: 'Search', onTrailingTap: 'buscar'
-    }
-  ];
+  /* v0.9.46 «EL CARTEL DE VERDAD»: el AppBar propio vuelve, fundido
+   * en la barra de Kino (mergeWithKinoBar, apiVersion 19) — título
+   * «AniJing», la X que cierra y las DOS acciones de la referencia:
+   * lupa (go.search con q vacía cuando el Kino sabe searchHere —
+   * Kino 0.9.94+; en un Kino viejo el go se deja caer sin romper
+   * nada) y tune (el selector de fuentes de siempre). La Row de
+   * botones y el TextField ajq SE RETIRAN del cuerpo. */
+  const capsPantalla = Array.isArray(a.caps) ? a.caps : null;
+  const lupaGo = capsPantalla && capsPantalla.indexOf('searchHere') >= 0
+    ? { search: { q: '' } }
+    : { search: { q: '', scope: 'all' } };
+  const appBarAj = {
+    type: 'AppBar',
+    mergeWithKinoBar: true,
+    dense: true,
+    title: 'AniJing',
+    titleEn: 'AniJing',
+    leading: { type: 'IconButton', icon: 'close', labelText: 'Cerrar', labelTextEn: 'Close', onPressed: { close: true } },
+    actions: [
+      { type: 'IconButton', icon: 'search', labelText: 'Buscar', labelTextEn: 'Search', onPressed: { go: lupaGo } },
+      { type: 'IconButton', icon: 'tune', labelText: 'Elegir fuente', labelTextEn: 'Pick source', onPressed: 'fuentes' }
+    ]
+  };
+  /* v0.9.46: la TabBar de mundos, solo en Inicio. */
+  const tabsMundos = {
+    type: 'TabBar', key: 'mundos',
+    tabs: [
+      { value: 'inicio', label: 'Inicio', labelEn: 'Home' },
+      { value: 'anime', label: 'Anime', labelEn: 'Anime' },
+      { value: 'donghua', label: 'Donghua', labelEn: 'Donghua' },
+      { value: 'explorar', label: 'Explorar', labelEn: 'Explore' }
+    ],
+    value: mundo,
+    onChanged: 'mundo',
+    divider: false
+  };
+  const cuerpoScroll = {
+    type: 'SingleChildScrollView',
+    flex: 1,
+    children: [{
+      type: 'Column',
+      gap: 16,
+      padding: { compact: 12, medium: 16, expanded: 24 },
+      children: cuerpo
+    }]
+  };
+  const cuerpoPestaña = tab !== 'inicio'
+    ? [cuerpoScroll]
+    : (mundo === 'anime' || mundo === 'donghua'
+        ? [cuerpoMundo(state, mundo)]
+        : (mundo === 'explorar' ? [{ type: 'SingleChildScrollView', flex: 1, children: [{ type: 'Column', gap: 16, padding: { compact: 12, medium: 16, expanded: 24 }, children: cuerpoExplorar(state) }] }] : [cuerpoScroll]));
   return {
     type: 'Scaffold',
+    appBar: appBarAj,
     body: {
-      type: 'SingleChildScrollView',
-      children: [{
-        type: 'Column',
-        gap: 16,
-        padding: { compact: 12, medium: 16, expanded: 24 },
-        children: arriba.concat(cuerpo)
-      }]
+      type: 'Column',
+      children: (tab === 'inicio' ? [tabsMundos] : []).concat(cuerpoPestaña)
     },
     bottomNavigationBar: {
       type: 'NavigationBar',
@@ -12598,6 +12808,54 @@ async function screenEvent(e) {
       return { state: Object.assign({}, state, { tab: 'emision' }, r2) };
     }
     return { state: Object.assign({}, state, { tab: nuevo }) };
+  }
+  /* v0.9.46 «EL CARTEL DE VERDAD»: la TabBar de mundos manda 'mundo'
+   * con value = inicio|anime|donghua|explorar. Un mundo ya cargado
+   * solo se enseña (su cosecha vive en el estado); uno nuevo se pide
+   * página 1. */
+  if (nombre === 'mundo') {
+    const m = ev.value === 'anime' || ev.value === 'donghua' || ev.value === 'explorar' ? ev.value : 'inicio';
+    if (m === 'anime' || m === 'donghua') {
+      if (state.mundoDe === m && Array.isArray(state.mundoItems)) {
+        return { state: Object.assign({}, state, { mundo: m, mundoCargando: false }) };
+      }
+      return await cargarMundo(state, m, 1);
+    }
+    return { state: Object.assign({}, state, { mundo: m }) };
+  }
+  if (nombre === 'mundoMas') {
+    const m = state.mundo === 'anime' || state.mundo === 'donghua' ? state.mundo : null;
+    if (!m || state.mundoCargando) return { state: Object.assign({}, state) };
+    const pag = Math.max(1, Math.floor(Number(state.mundoNext) || 1));
+    if (!state.mundoNext) return { state: Object.assign({}, state) };
+    return await cargarMundo(Object.assign({}, state, { mundoCargando: true }), m, pag);
+  }
+  if (nombre === 'mundoRe') {
+    const m = state.mundo === 'anime' || state.mundo === 'donghua' ? state.mundo : null;
+    if (!m) return { state: Object.assign({}, state) };
+    return await cargarMundo(state, m, 1);
+  }
+  /* v0.9.46: el mosaico de Explorar — un género de av1 y su catálogo
+   * de UNA página en el grid (40 tarjetas SLIM). */
+  if (nombre === 'generoMundo') {
+    const refSel = String(ev.arg || '');
+    const g = generosDeFuente('av1').filter(function (x) { return x.ref === refSel; })[0] || null;
+    if (!g) return { toast: 'Ese género no existe.', state: Object.assign({}, state) };
+    try {
+      const hoja = await FUENTES.av1.hoja(g.ref, '1');
+      const items = (hoja && Array.isArray(hoja.items) ? hoja.items : []).slice(0, 40).map(compactarMundo);
+      if (!items.length) {
+        return { toast: 'El género «' + g.label + '» no trajo títulos ahora mismo.', state: Object.assign({}, state, { mundo: 'explorar', exploraGenero: g.ref, exploraLabel: g.label, exploraItems: [], exploraError: false }) };
+      }
+      log('explorar: «' + g.label + '» → ' + items.length + ' tarjetas');
+      return { state: Object.assign({}, state, { mundo: 'explorar', exploraGenero: g.ref, exploraLabel: g.label, exploraItems: items, exploraError: false }) };
+    } catch (e) {
+      log('género «' + g.label + '» de explorar falló', (e && e.message) || String(e));
+      return { toast: 'El género «' + g.label + '» no respondió. Vuelve a tocarlo.', state: Object.assign({}, state, { mundo: 'explorar', exploraGenero: g.ref, exploraLabel: g.label, exploraError: 'El género «' + g.label + '» no respondió. Revisa tu conexión.' }) };
+    }
+  }
+  if (nombre === 'exploraAtras') {
+    return { state: Object.assign({}, state, { mundo: 'explorar', exploraGenero: null, exploraLabel: null, exploraItems: null, exploraError: false }) };
   }
   if (nombre === 'emisionDia') {
     /* v0.9.23: la TabBar de días de la pestaña Emisión manda el día en
@@ -12691,7 +12949,7 @@ async function screenEvent(e) {
     }
     try {
       const datos = await cargarPantalla(nueva);
-      const rta = { state: { fuente: nueva, filas: datos.filas, hero: datos.hero, errorPantalla: false, elegirFuentes: false, tab: 'inicio' } };
+      const rta = { state: { fuente: nueva, filas: datos.filas, hero: datos.hero, heroes: Array.isArray(datos.heroes) && datos.heroes.length ? datos.heroes : (datos.hero ? [datos.hero] : []), errorPantalla: false, elegirFuentes: false, tab: 'inicio' } };
       const nom = FUENTES_PANTALLA.filter((x) => x.id === nueva)[0];
       if (nom) rta.toast = nom.nombre;
       return rta;
@@ -12709,7 +12967,7 @@ async function screenEvent(e) {
     }
     try {
       const datos = await cargarPantalla(nueva);
-      const rta = { state: { fuente: nueva, filas: datos.filas, hero: datos.hero, errorPantalla: false, elegirFuentes: false, tab: 'inicio' } };
+      const rta = { state: { fuente: nueva, filas: datos.filas, hero: datos.hero, heroes: Array.isArray(datos.heroes) && datos.heroes.length ? datos.heroes : (datos.hero ? [datos.hero] : []), errorPantalla: false, elegirFuentes: false, tab: 'inicio' } };
       const nom = FUENTES_PANTALLA.filter((x) => x.id === nueva)[0];
       if (nom) rta.toast = nom.nombre;
       return rta;
