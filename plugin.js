@@ -1,5 +1,36 @@
 // desde AnimeAV1, MonosChinos y LataAnime, con extractores para todos sus servidores.
 // Repositorio: https://github.com/Susejing/AniJing
+// v0.9.47 «EL CHEQUEO DE SALUD»: el usuario reportó las cuatro fuentes
+// problemáticas con su log — jl, ayt, eas y jara — y pidió una revisión
+// profunda de TODO el plugin. El diagnóstico del log sentenció tres
+// enfermedades distintas y una verdad incómoda:
+// (1) JL «AÚN NO EMITE»: la serie probada (Kizuguchi to Houtai) se
+//     estrena el 10 de enero de 2027: Anime-JL tiene la ficha anunciada
+//     con la lista de episodios VACÍA, y el plugin gritaba «no se
+//     pudieron leer los capítulos» en vez de decir la verdad. Ahora:
+//     segundo intento con pausa en el fetch de la ficha (el 6243 del
+//     log fue un tropiezo transitorio), puerta nueva /api/episodes?id=
+//     en dominio propio (la hermana hentaijl usa ese patrón), censo
+//     v6 con TODOS los endpoints getJSON/fetch/ajax de la ficha, y el
+//     mensaje honesto: «Anime-JL aún no tiene capítulos de esta
+//     serie» cuando la ficha cargó bien y no hay nada.
+// (2) AYT «EL SEGUNDO ALIENTO»: aytFichaDe hacía UN solo intento de
+//     /tv/<slug> y uno de /pelicula/<slug>/; un 403 pasajero mataba la
+//     ficha entera (el 4575 del log). Ahora reintenta con pausa corta
+//     y prueba la variante con barra final /tv/<slug>/.
+// (3) EAS «LA CAPTURA REBELDE»: el navegador oculto canceló la
+//     captura al primer intento (timeout a los 20 s) y no había
+//     segunda. Ahora, si la PRIMERA capture LANZA (timeout, no
+//     «navegador no disponible») y queda presupuesto, UNA re-captura
+//     con captureAll antes de rendirse; y si el episodio no declara
+//     servidores, censo del HTML (data-epid, iframes, ajax) para
+//     sentenciar la próxima puerta.
+// (4) JARA «EL PINTOR SIN VENENO»: AniList degraded manda 429 a
+//     ratos; el pintor los contaba como fallos de alias y a la
+//     segunda cacheaba «-» ETERNO en slugs que no eran misses
+//     reales. Ahora el 429 se reconoce: NO envenena la caché, el
+//     pintor descansa 5 minutos (pausa propia, no el tope de Kino)
+//     y a la vuelta reintenta lo mismo.
 // v0.9.46 «EL CARTEL DE VERDAD»: la 0.9.45 fue tímida — el usuario la
 // probó en NekoStream y no vio nada de la vitrina (los destacados solo
 // armaban en «Todas»/«av1», el mosaico pedía géneros que nks no tiene,
@@ -1572,7 +1603,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.46';
+const VERSION = '0.9.47';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -2093,6 +2124,37 @@ async function capturar(url, etiqueta, refBase) {
   } catch (e) {
     const code = String((e && e.code) || '');
     if (code === 'not_allowed' || code === 'browser_unavailable') CAP_OFF = true;
+    /* v0.9.47 «La captura rebelde»: el timeout de la primera pasada
+     * NO es un no definitivo (el log del usuario: «kino.browser.
+     * capture: timeout: the video search was cancelled» a los 20 s con
+     * la página todavía tragándose anuncios). Si queda presupuesto y
+     * Kino tiene captureAll, UNA re-captura con la lista completa de
+     * peticiones antes de rendirse. */
+    if (!CAP_OFF && queda() > 12000 && kino.browser && kino.browser.captureAll) {
+      try {
+        const msR = Math.min(20000, Math.max(6000, queda() - 2000));
+        pagina = await kino.browser.capture(url, { timeoutMs: msR, captureAll: true, headers: { Referer: ref } });
+        const poolR = ((pagina && pagina.media) || []).slice(0);
+        const reqsR = (pagina && pagina.requests) || [];
+        for (let i = 0; i < reqsR.length; i++) {
+          if (reqsR[i] && reqsR[i].url) poolR.push({ url: reqsR[i].url, headers: reqsR[i].headers });
+        }
+        const pickR = elegirMedia(poolR);
+        if (pickR) {
+          log('captura: la primera pasada se canceló — la re-captura captureAll abrió (' + etiqueta + ')');
+          const origenR = origenDe((pagina && pagina.finalUrl) || url);
+          return {
+            url: pickR.url,
+            mime: mimeDe(pickR.url),
+            headers: (pickR.headers && Object.keys(pickR.headers).length) ? pickR.headers : { Referer: origenR + '/', 'User-Agent': UA }
+          };
+        }
+        throw new Error(etiqueta + ': captura sin video');
+      } catch (eR) {
+        if (eR && eR.message && eR.message.indexOf(': captura sin video') >= 0) throw eR;
+        throw new Error(etiqueta + ': navegador oculto no disponible');
+      }
+    }
     throw new Error(etiqueta + ': navegador oculto no disponible');
   }
   let pick = elegirMedia((pagina && pagina.media) || []);
@@ -4457,10 +4519,25 @@ function aytTarjetas(html) {
  * sitio no la conoce, la de película. Devuelve la respuesta que tenga
  * cuerpo (o la primera, para que el error hable de la serie). */
 async function aytFichaDe(slug) {
-  const r = await traer(BASE_AYT + '/tv/' + slug, { headers: { Referer: BASE_AYT + '/' }, timeoutMs: 10000 });
+  let r = await traer(BASE_AYT + '/tv/' + slug, { headers: { Referer: BASE_AYT + '/' }, timeoutMs: 10000 });
   if (r.ok && r.text) return r;
+  /* v0.9.47: la variante con barra final — el WordPress de AnimeYT
+   * responde 301 de /tv/<slug> a /tv/<slug>/ y a ratos el redirect se
+   * pierde en camino (status 0 del log). Barra final directa. */
+  const r2 = await traer(BASE_AYT + '/tv/' + slug + '/', { headers: { Referer: BASE_AYT + '/' }, timeoutMs: 10000 });
+  if (r2.ok && r2.text) return r2;
   const p = await traer(BASE_AYT + '/pelicula/' + slug + '/', { headers: { Referer: BASE_AYT + '/' }, timeoutMs: 10000 });
-  return (p.ok && p.text) ? p : r;
+  if (p.ok && p.text) return p;
+  /* v0.9.47 «El segundo aliento»: el log del usuario mostró un
+   * tropezo TRANSITORIO (la ficha no llegó una vez y un minuto después
+   * la portada andaba perfecta). Un fallo de red no debe matar la
+   * serie entera: pausa corta y un último intento de la forma serie. */
+  if (!r.ok) {
+    await pausa(1200);
+    r = await traer(BASE_AYT + '/tv/' + slug, { headers: { Referer: BASE_AYT + '/' }, timeoutMs: 10000 });
+    if (r.ok && r.text) return r;
+  }
+  return (r.ok && r.text) ? r : ((r2.ok && r2.text) ? r2 : r);
 }
 
 registrarFuente({
@@ -5192,6 +5269,23 @@ registrarFuente({
      * suelta sus opciones por su propio endpoint de descifre — sin
      * tocar nada. Si la puerta cambia, queda la captura del episodio. */
     const servers = (await easServersDe(r.text)).concat(servidoresDePagina(r.text));
+    /* v0.9.47 «El censo del episodio»: si la página no declaró NI un
+     * servidor, el resolve cae directo a la captura a ciegas (el log
+     * del usuario: captura cancelada y ni una palabra de por qué no
+     * había servidores). El censo del HTML — data-epid, iframes y
+     * puertas /ajax/ — sentencia la puerta nueva en el Registro. */
+    if (!servers.length) {
+      const plano = String(r.text || '');
+      const epM = /\bdata-epid\s*=\s*["'](\d+)["']/i.exec(plano);
+      const ifr = [];
+      const reI = /<iframe[^>]*\ssrc\s*=\s*["']([^"']+)["']/gi;
+      let mI;
+      while ((mI = reI.exec(plano)) && ifr.length < 3) ifr.push(String(mI[1]).slice(0, 110));
+      const ajaxs = [];
+      const reA2 = /["']([^"']*\/ajax\/[^"']{2,110})["']/gi;
+      while ((mI = reA2.exec(plano)) && ajaxs.length < 3) ajaxs.push(String(mI[1]).slice(0, 110));
+      log('eas censo del episodio: data-epid ' + (epM ? epM[1] : 'no') + ' | iframes ' + (ifr.length ? ifr.join(' § ') : 'ninguno') + ' | ajax ' + (ajaxs.length ? ajaxs.join(' § ') : 'ninguna') + ' (' + plano.length + ' letras)');
+    }
     return await probarConCaptura(epUrl, servers, idx, function (i) {
       return 'eas:' + slug + ':' + num + ':' + i;
     }, 'EstrenosAnime', BASE_EAS);
@@ -5297,8 +5391,29 @@ let ajPintorFormaPage = false;
  * plugin (no por armado): basta una muestra para sentenciar la forma. */
 let ajPintorLogueoTanda = false;
 
+/* v0.9.47 «El pintor sin veneno»: AniList degraded manda 429 a ratos
+ * (el log del usuario lo mostró en vivo). Un 429 NO es un miss: si el
+ * pintor lo contaba como fallo de alias, a la segunda cacheaba «-»
+ * ETERNO en slugs que AniList sí conoce. Ahora el 429 se reconoce, NO
+ * se cuenta y el pintor descansa 5 minutos con pausa PROPIA (el tope
+ * de 60 peticiones de Kino es otra cosa). */
+let ajPintorPausaHasta = 0;
+
+function es429AniList(rta, parsed) {
+  if (rta && rta.status === 429) return true;
+  const errs = parsed && parsed.errors;
+  if (Array.isArray(errs)) {
+    for (let i = 0; i < errs.length; i++) {
+      const t = String(((errs[i] && errs[i].message) || '') + ' ' + ((errs[i] && errs[i].status) || ''));
+      if (/429|too many requests/i.test(t)) return true;
+    }
+  }
+  return false;
+}
+
 async function jaraPintarAniList(filas) {
   if (Date.now() < topePausaHasta) return;
+  if (Date.now() < ajPintorPausaHasta) return;
   let consultas = 0;
   let cubiertas = 0;
   let fallos = 0;
@@ -5329,6 +5444,13 @@ async function jaraPintarAniList(filas) {
           consultas++;
           let pQ = null;
           try { pQ = JSON.parse(rQ.text || '{}'); } catch (eQ) { pQ = null; }
+          /* v0.9.47: 429 no es miss — pausa del pintor y fuera, sin
+           * envenenar la caché de este slug. */
+          if (es429AniList(rQ, pQ)) {
+            ajPintorPausaHasta = Date.now() + 300000;
+            log('jara pintor: AniList rateó (429) — descanso 5 minutos, sin tocar la caché');
+            return;
+          }
           const nodoQ = pQ && pQ.data && pQ.data.Page && pQ.data.Page.media && pQ.data.Page.media[0];
           const urlQ = nodoQ && nodoQ.coverImage ? (nodoQ.coverImage.extraLarge || nodoQ.coverImage.large) : '';
           const limpiaQ = !!(rQ.ok && pQ && pQ.data && !(pQ.errors && pQ.errors.length));
@@ -5379,6 +5501,13 @@ async function jaraPintarAniList(filas) {
        * data alguno. */
       const limpiaRta = !!(r.ok && parsed && parsed.data && !(parsed.errors && parsed.errors.length));
       limpia = limpiaRta;
+      /* v0.9.47: 429 tampoco envenena la tanda — descanso del pintor y
+       * fuera; los alias quedan debiendo lo mismo que antes. */
+      if (es429AniList(r, parsed)) {
+        ajPintorPausaHasta = Date.now() + 300000;
+        log('jara pintor: AniList rateó la tanda (429) — descanso 5 minutos, sin tocar la caché');
+        return;
+      }
       if (parsed && parsed.data) datos = parsed.data;
       else {
         fallos++;
@@ -5439,6 +5568,12 @@ async function jaraPintarAniList(filas) {
         consultas++;
         let pP = null;
         try { pP = JSON.parse(rP.text || '{}'); } catch (eP2) { pP = null; }
+        /* v0.9.47: la sonda de la forma Page también respeta el 429. */
+        if (es429AniList(rP, pP)) {
+          ajPintorPausaHasta = Date.now() + 300000;
+          log('jara pintor: AniList rateó la sonda (429) — descanso 5 minutos');
+          return;
+        }
         const nodoP = pP && pP.data && pP.data.Page && pP.data.Page.media && pP.data.Page.media[0];
         const urlP = nodoP && nodoP.coverImage ? (nodoP.coverImage.extraLarge || nodoP.coverImage.large) : '';
         if (urlP) {
@@ -6236,7 +6371,16 @@ registrarFuente({
   },
 
   async episodios(slug) {
-    const r = await traer(BASE_JL + '/anime/' + slug + '/', { timeoutMs: 12000, cuerpoSiempre: true });
+    /* v0.9.47: el fetch de la ficha tropieza a ratos (el log del
+     * usuario: «Anime-JL no entregó la serie» a la primera, la ficha
+     * cargó bien un minuto después). Mismo remedio que la hoja desde
+     * 0.6.64: un segundo intento tras una pausa corta. */
+    let r = await traer(BASE_JL + '/anime/' + slug + '/', { timeoutMs: 12000, cuerpoSiempre: true });
+    if (!r.ok || !r.text) {
+      log('jl ficha «' + slug + '»: status ' + r.status + ' — segundo intento');
+      await pausa(1500);
+      r = await traer(BASE_JL + '/anime/' + slug + '/', { timeoutMs: 12000, cuerpoSiempre: true });
+    }
     if (!r.ok || !r.text) {
       throw kino.error('unavailable', 'Anime-JL no entregó la serie', {
         userMessage: 'Anime-JL no respondió. Revisa tu conexión o inténtalo en un rato.'
@@ -6451,10 +6595,66 @@ registrarFuente({
       } else {
         log('jl hermana: status ' + (rH3 ? rH3.status : 0) + (rH3 && rH3.text ? ', dice: ' + String(rH3.text).replace(/\s+/g, ' ').trim().slice(0, 140) : ', sin cuerpo'));
       }
+      /* v0.9.47 «LA PUERTA PROPIA»: la hermana hentaijl sirve su lista
+       * en /api/episodes con forma {post_id, number, post:{id,url}};
+       * Anime-JL es la misma plantilla con dominio propio, así que la
+       * puerta canónica aquí sería BASE_JL + '/api/episodes?id=' —
+       * distinta de la /api/anime/episodes (404 en el log) que probó
+       * 0.9.16. Solo se aceptan entradas que casen con NUESTRO id y
+       * refs con el camino de la ficha (que existe). */
+      let rP = null;
+      try { rP = await traer(BASE_JL + '/api/episodes?id=' + idNum, { timeoutMs: 8000, cuerpoSiempre: true, headers: { Referer: BASE_JL + '/anime/' + slug + '/', 'X-Requested-With': 'XMLHttpRequest' } }); } catch (eP2) { rP = null; }
+      log('jl puerta propia: status ' + (rP ? rP.status : 0) + (rP && rP.text ? ', dice: ' + String(rP.text).replace(/\s+/g, ' ').trim().slice(0, 180) : ', sin cuerpo'));
+      if (rP && rP.ok && rP.text) {
+        let jP = null; try { jP = JSON.parse(rP.text); } catch (eJ7) { jP = null; }
+        const candP = jP ? (Array.isArray(jP) ? jP : (Array.isArray(jP.episodes) ? jP.episodes : (Array.isArray(jP.data) ? jP.data : null))) : null;
+        if (candP) {
+          let propios = 0;
+          for (let iP = 0; iP < candP.length && lista.length < 400; iP++) {
+            const cP = candP[iP];
+            if (!cP || typeof cP !== 'object') continue;
+            const idP = String(cP.post_id != null ? cP.post_id : (cP.post && cP.post.id));
+            if (idP !== idNum) continue;
+            const nP = parseInt(cP.number != null ? cP.number : (cP.episode || cP.num), 10);
+            if (!(nP >= 1 && nP <= 9999) || vistos.has(nP)) continue;
+            vistos.add(nP);
+            lista.push({ season: 1, number: nP, ref: 'jl:' + slug + ':' + nP, title: 'Episodio ' + nP });
+            propios++;
+          }
+          if (propios) log('jl ficha «' + slug + '»: ' + propios + ' episodios de la puerta propia /api/episodes (id ' + idNum + ')');
+        }
+      }
+      /* v0.9.47 «CENSO V6 — LOS ENDPOINTS DE VERDAD»: el 404 de la
+       * puerta 0.9.16 y las 8 entradas ajenas de la hermana dicen que
+       * el patrón ya no es el que era. Antes de sentenciar, se publican
+       * TODOS los caminos /api/ del HTML y TODAS las llamadas
+       * getJSON/fetch/ajax de los scripts inline (el widget de la
+       * hermana se delató así): con esa lista, la próxima ronda tira
+       * a la puerta exacta. */
+      if (!lista.length) {
+        const apis = {};
+        const reApi = /\/api\/[a-z0-9\/_.-]+/gi;
+        let a6;
+        while (a6 = reApi.exec(texto)) apis[a6[0]] = (apis[a6[0]] || 0) + 1;
+        const listaApis = Object.keys(apis).sort(function (x, y) { return apis[y] - apis[x]; }).slice(0, 5);
+        const reLlam = /(?:getJSON|fetch|\.ajax)\s*\(\s*["']([^"']{4,120})/gi;
+        const llams = [];
+        let l6;
+        while ((l6 = reLlam.exec(texto)) && llams.length < 5) llams.push(String(l6[1]).slice(0, 110));
+        const tbM = /lstopt-frm/i.test(texto);
+        const aiM6 = /var\s+anime_info\s*=\s*\[\s*"(\d+)"/i.exec(texto);
+        log('jl censo v6: apis ' + (listaApis.length ? listaApis.map(function (a) { return a + '×' + apis[a]; }).join(' § ') : 'ninguna') + ' | llamadas ' + (llams.length ? llams.join(' § ') : 'ninguna') + ' | toolbar episodios ' + (tbM ? 'sí' : 'no') + ' | anime_info ' + (aiM6 ? 'con id ' + aiM6[1] : (texto.indexOf('var anime_info') >= 0 ? 'VACÍO' : 'ausente')));
+      }
     }
     if (!lista.length) {
+      /* v0.9.47 «LA VERDAD HONESTA»: si la ficha cargó bien y no hay
+       * NI anclas NI script NI ninguna puerta con capítulos, lo más
+       * probable (el log del usuario lo sentenció: ficha de 81 mil
+       * letras, toolbar de episodios y lista VACÍA) es que la serie
+       * aún no emite: Anime-JL anuncia fichas de estrenos futuros.
+       * Decir la verdad en vez de un error espantoso. */
       throw kino.error('not_found', 'Anime-JL: 0 capítulos', {
-        userMessage: 'No se pudieron leer los capítulos de esta serie en Anime-JL.'
+        userMessage: 'Anime-JL aún no tiene capítulos publicados de esta serie (las fichas de estrenos futuros llegan vacías).'
       });
     }
     lista.sort(function (a, b) { return a.number - b.number; });
