@@ -1465,7 +1465,19 @@
  * strong (la preferencia «después» de la 0.9.36 corrió todos los
  * pósters un lugar: el teléfono lo confesó con las portadas al revés)
  * con caída al más cercano de siempre. El resto intacto. */
-const VERSION = '0.9.37';
+/* v0.9.38 «EL QUE SÍ SE ABRE»: ¡la 0.9.37 RESOLVIÓ en 2-3 s! El POST
+ * exacto trajo {type:'hls', server:'HD-2'} del proveedor reanime…
+ * pero Kino recibió 502 al abrir el manifiesto: el servidor HD-2 está
+ * caído para reproducir. El propio reproductor del sitio cura eso
+ * llamando a /api/play con skip_servers:[el que falló] hasta dar con
+ * uno vivo (la sesión del navegador del teléfono terminó en un
+ * /resource/<hash> mp4 exactamente así). Ahora AniJing VALIDA cada
+ * video antes de devolverlo (sonda de apertura: el m3u8 debe traer
+ * #EXTM3U, el mpd XML, el mp4 status 200) y si no abre salta ese
+ * server con skip_servers y reintenta, proveedor por proveedor — se
+ * devuelve SOLO un video que de verdad abre, con la sonda
+ * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
+const VERSION = '0.9.38';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -10034,6 +10046,36 @@ function nksAbsoluta(u) {
   return BASE_NKS + '/' + t;
 }
 
+/* v0.9.38: la SONDA DE APERTURA — un video que no abre no es un
+ * video: el m3u8 debe confesar #EXTM3U, el mpd XML, el binario al
+ * menos status 200. El 502 del server caído se ve AQUÍ antes de que
+ * Kino reviente frente al usuario. */
+async function nksVideoSirve(url, tipo, proveedor, server) {
+  const esHls = tipo === 'hls' || /\.m3u8(?:[?#]|$)/i.test(url);
+  const esDash = tipo === 'dash' || /\.mpd(?:[?#]|$)/i.test(url);
+  const etiqueta = 'nks video [' + proveedor + (server ? ' · ' + server : '') + ']';
+  try {
+    const r = await traer(url, {
+      maxBytes: (esHls || esDash) ? 16384 : 2048,
+      headers: { Referer: BASE_NKS + '/' },
+      timeoutMs: 8000,
+      cuerpoSiempre: true
+    });
+    const cuerpo = String(r.text || '');
+    let bien = false;
+    if (r.ok) {
+      if (esHls) bien = cuerpo.indexOf('#EXTM3U') >= 0;
+      else if (esDash) bien = cuerpo.indexOf('<MPD') >= 0 || cuerpo.indexOf('xml') >= 0;
+      else bien = true;
+    }
+    log(etiqueta + ': ' + (r.status || 'sin estado') + (bien ? ' · ABIERTO' : ' · no abre · ' + cuerpo.slice(0, 60).replace(/\s+/g, ' ')));
+    return bien;
+  } catch (e) {
+    log(etiqueta + ': reventó (' + String((e && e.message) || e).slice(0, 60) + ')');
+    return false;
+  }
+}
+
 /* LA VÍA DIRECTA con la forma exacta: fetch del HTML del reproductor,
  * video incrustado a la vista, y si no, proveedor por proveedor con
  * la llamada EXACTA del reproductor (embed → siguiente proveedor). */
@@ -10070,35 +10112,55 @@ async function nksApiPlay(id, num) {
     confesiones.push('sin data-providers' + (posV >= 0 ? ' · tag: ' + html.slice(posV, posV + 220).replace(/\s+/g, ' ') : ' · sin tag <video>'));
     return { url: '', confesiones: confesiones.join(' | ') };
   }
-  for (let i = 0; i < orden.length && i < 4; i++) {
+  /* v0.9.38: como el reproductor del sitio — hasta 3 proveedores, y
+   * si el video no ABRE se salta ese server (skip_servers) y se
+   * reintenta con el mismo proveedor antes de pasar al siguiente;
+   * solo se devuelve un video que pasó la sonda de apertura. */
+  let intentos = 0;
+  for (let i = 0; i < orden.length && i < 3 && intentos < 8; i++) {
     const proveedor = orden[i];
-    let r = null;
-    try {
-      r = await traer(BASE_NKS + endpoint, {
-        json: { id: vidId, episode: vidEp, audio: 'sub', provider: proveedor, skip_servers: [] },
-        headers: { Referer: BASE_NKS + '/es/reproductor/' + id + '/' + num },
-        timeoutMs: 8000,
-        cuerpoSiempre: true
-      });
-    } catch (e) {
-      confesiones.push(proveedor + ' reventó (' + String((e && e.message) || e).slice(0, 60) + ')');
-      continue;
+    const saltos = [];
+    for (let vuelta = 0; vuelta < 3 && intentos < 8; vuelta++) {
+      intentos++;
+      let r = null;
+      try {
+        r = await traer(BASE_NKS + endpoint, {
+          json: { id: vidId, episode: vidEp, audio: 'sub', provider: proveedor, skip_servers: saltos.slice() },
+          headers: { Referer: BASE_NKS + '/es/reproductor/' + id + '/' + num },
+          timeoutMs: 8000,
+          cuerpoSiempre: true
+        });
+      } catch (e) {
+        confesiones.push(proveedor + ' reventó (' + String((e && e.message) || e).slice(0, 60) + ')');
+        break;
+      }
+      const cuerpo = String(r.text || '');
+      let j = null;
+      try { j = JSON.parse(cuerpo); } catch (eJ) {}
+      const vid = (j && typeof j === 'object') ? (j.video || j.url || j.src) : '';
+      const tipo = (j && typeof j === 'object' && j.type) ? String(j.type) : '';
+      const server = (j && typeof j === 'object' && j.server) ? String(j.server) : '';
+      log('nks api [proveedor ' + proveedor + (saltos.length ? ' · salto ' + saltos.join(',') : '') + ']: ' + (r.status || 'sin estado') + (tipo ? ' · type ' + tipo : '') + (server ? ' · server ' + server : '') + (vid ? ' · video: ' + String(vid).slice(0, 180) : ' · ' + cuerpo.slice(0, 80).replace(/\s+/g, ' ')));
+      if (tipo === 'embed') {
+        confesiones.push(proveedor + ' embed');
+        break;
+      }
+      if (!(j && typeof vid === 'string' && vid)) {
+        confesiones.push(proveedor + ' ' + (r.status || 0) + (cuerpo ? ' · ' + cuerpo.slice(0, 60).replace(/\s+/g, ' ') : ' vacío'));
+        break;
+      }
+      const url = nksAbsoluta(vid);
+      if (await nksVideoSirve(url, tipo || '', proveedor, server)) {
+        log('nks vía directa: video que SÍ abre [proveedor ' + proveedor + ', type ' + (tipo || 'sin type') + (server ? ', ' + server : '') + ']');
+        return { url: url, tipo: tipo || 'mp4', como: proveedor };
+      }
+      confesiones.push((server ? server : proveedor) + ' no abre');
+      if (server && saltos.indexOf(server) === -1 && saltos.length < 2) {
+        saltos.push(server);
+        continue;
+      }
+      break;
     }
-    const cuerpo = String(r.text || '');
-    let j = null;
-    try { j = JSON.parse(cuerpo); } catch (eJ) {}
-    const vid = (j && typeof j === 'object') ? (j.video || j.url || j.src) : '';
-    const tipo = (j && typeof j === 'object' && j.type) ? String(j.type) : '';
-    log('nks api [proveedor ' + proveedor + ']: ' + (r.status || 'sin estado') + (tipo ? ' · type ' + tipo : '') + ' · ' + cuerpo.slice(0, 140).replace(/\s+/g, ' '));
-    if (j && typeof vid === 'string' && vid && tipo !== 'embed') {
-      log('nks vía directa: video de /api/play [proveedor ' + proveedor + ', type ' + (tipo || 'sin type') + ']');
-      return { url: nksAbsoluta(vid), tipo: tipo || 'mp4', como: proveedor };
-    }
-    if (tipo === 'embed') {
-      confesiones.push(proveedor + ' embed');
-      continue;
-    }
-    confesiones.push(proveedor + ' ' + (r.status || 0) + (cuerpo ? ' · ' + cuerpo.slice(0, 60).replace(/\s+/g, ' ') : ' vacío'));
   }
   return { url: '', confesiones: confesiones.join(' | ') };
 }
