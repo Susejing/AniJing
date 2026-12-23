@@ -1,5 +1,25 @@
 // desde AnimeAV1, MonosChinos y LataAnime, con extractores para todos sus servidores.
 // Repositorio: https://github.com/Susejing/AniJing
+// v0.9.52 «LA PACIENCIA DEL CAZADOR»: el log real de la 0.9.51 (16:35-16:41,
+// cinco series de eas) sentenció el mapa completo de EstrenosAnime:
+// TODAS las puertas ajax están muertas en el sitio real (list?id= 404,
+// servers con el id de serie 404 y servers con data-episode-id 404 en
+// las cinco series) — el video NO vive en ninguna puerta REST; lo arma
+// el navegador con JavaScript dentro del iframe #iframe-embed. Y la
+// CAPTURA sí lo ve, pero LENTO: Kaijuu 8 gou Latino abrió con «1 media,
+// 1 requests in 16868 ms» en la segunda pasada y reprodujo 1080p sin
+// rebuffers, mientras One Piece/Kyouran/009-1/Acchi murieron con dos
+// pasadas de 20 s de «nothing playable». El problema nunca fue la
+// puerta: fue la PACIENCIA. Dos remiendos:
+// (1) CAPTURA PACIENTE para eas (lenta): la PRIMERA pasada ya es
+//     captureAll (la que ve también las peticiones de la página, el
+//     patrón que abrió Kaijuu) y con 32 s de paciencia — la captura
+//     devuelve en cuanto ve video, la paciencia solo se gasta cuando
+//     hace falta; si la primera muere, la re-captura hereda la misma
+//     paciencia mientras quede presupuesto (Kino da 75 s al resolve
+//     con navegador).
+// (2) La re-captura del catch hereda el tope de la fuente (20 s las
+//     rápidas, 32 s las pacientes) en vez del 20 fijo.
 // v0.9.51 «LA LLAVE DEL EPISODIO»: el log real de la 0.9.50 (16:23-16:26)
 // trajo LA sentencia que faltaba de EAS: el censo v3 del contexto mostró
 // que la página del episodio declara DOS ids — data-anime-id="4687"
@@ -1692,7 +1712,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.51';
+const VERSION = '0.9.52';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -2240,12 +2260,44 @@ function elegirMedia(lista) {
   return buenas[0];
 }
 
-async function capturar(url, etiqueta, refBase) {
+async function capturar(url, etiqueta, refBase, lenta) {
   const ref = (refBase || BASE_AV1) + '/';
-  const ms = Math.max(6000, Math.min(20000, queda() - 2000));
+  /* v0.9.52 «LA PACIENCIA DEL CAZADOR»: el log real de la 0.9.51
+   * (16:35-16:41, cinco series) sentenció dos cosas: TODAS las puertas
+   * ajax de eas están muertas en el sitio real (list, servers con el id
+   * de serie y servers con el id de episodio: 404 en las cinco) y el
+   * video SÍ sale por la captura — pero LENTO: Kaijuu 8 gou abrió con
+   * «1 media, 1 requests in 16868 ms» en la SEGUNDA pasada, y las
+   * demás murieron con dos pasadas de 20 s. Para las fuentes de
+   * player lento (eas), la PRIMERA pasada ya es captureAll (la que
+   * ve también las peticiones de la página) y con paciencia de 32 s:
+   * la captura devuelve en cuanto ve video (a los ~17 s de Kaijuu),
+   * la paciencia solo se gasta cuando hace falta. */
+  const msTope = lenta ? 32000 : 20000;
+  const ms = Math.max(6000, Math.min(msTope, queda() - 2000));
   let pagina;
   try {
-    pagina = await kino.browser.capture(url, { timeoutMs: ms, headers: { Referer: ref } });
+    pagina = await kino.browser.capture(url, { timeoutMs: ms, captureAll: !!lenta, headers: { Referer: ref } });
+    if (lenta) {
+      /* con captureAll la primera pasada trae TAMBIÉN las peticiones
+       * de la página: el m3u8 del player viaja ahí aunque la media
+       * venga vacía (el patrón que abrió Kaijuu). */
+      const poolL = ((pagina && pagina.media) || []).slice(0);
+      const reqsL = (pagina && pagina.requests) || [];
+      for (let i = 0; i < reqsL.length; i++) {
+        if (reqsL[i] && reqsL[i].url) poolL.push({ url: reqsL[i].url, headers: reqsL[i].headers });
+      }
+      const pickL = elegirMedia(poolL);
+      if (pickL) {
+        log('captura paciente: abrió a la primera con captureAll (' + etiqueta + ', ' + ms + ' ms de paciencia)');
+        const origenL = origenDe((pagina && pagina.finalUrl) || url);
+        return {
+          url: pickL.url,
+          mime: mimeDe(pickL.url),
+          headers: (pickL.headers && Object.keys(pickL.headers).length) ? pickL.headers : { Referer: origenL + '/', 'User-Agent': UA }
+        };
+      }
+    }
   } catch (e) {
     const code = String((e && e.code) || '');
     if (code === 'not_allowed' || code === 'browser_unavailable') CAP_OFF = true;
@@ -2257,7 +2309,7 @@ async function capturar(url, etiqueta, refBase) {
      * peticiones antes de rendirse. */
     if (!CAP_OFF && queda() > 12000 && kino.browser && kino.browser.captureAll) {
       try {
-        const msR = Math.min(20000, Math.max(6000, queda() - 2000));
+        const msR = Math.min(msTope, Math.max(6000, queda() - 2000));
         pagina = await kino.browser.capture(url, { timeoutMs: msR, captureAll: true, headers: { Referer: ref } });
         const poolR = ((pagina && pagina.media) || []).slice(0);
         const reqsR = (pagina && pagina.requests) || [];
@@ -4059,13 +4111,13 @@ function servidoresDePagina(html) {
  * ninguno abre (o lo único que hay es un multiserver opaco), la captura del
  * episodio entero con el navegador oculto — con el Referer de SU fuente,
  * que algunos players miran quién los manda (v0.6.3). */
-async function probarConCaptura(epUrl, servers, idx, refDe, etiqueta, refBase) {
+async function probarConCaptura(epUrl, servers, idx, refDe, etiqueta, refBase, lenta) {
   try {
     return await probarServidores(servers, idx, refDe);
   } catch (e) {
     if (puedeCapturar() && queda() > 8000) {
       try {
-        const st = await capturar(epUrl, etiqueta, refBase);
+        const st = await capturar(epUrl, etiqueta, refBase, lenta);
         const out = { url: st.url, label: etiqueta + ' (captura)', expiresInSeconds: 1800 };
         if (st.mime) out.mime = st.mime;
         out.headers = st.headers || { 'User-Agent': UA };
@@ -5638,9 +5690,12 @@ registrarFuente({
        * la captura a ciegas. */
       servers = servers.concat(await easServersPorListado(slug, num, r.text));
     }
+    /* v0.9.52: eas viaja con lenta=true — su player tarda ~17-20+ s
+     * en armar el video y las dos pasadas cortas de 20 s morían con
+     * «nothing playable»; la captura paciente abre a la primera. */
     return await probarConCaptura(epUrl, servers, idx, function (i) {
       return 'eas:' + slug + ':' + num + ':' + i;
-    }, 'EstrenosAnime', BASE_EAS);
+    }, 'EstrenosAnime', BASE_EAS, true);
   }
 });
 
