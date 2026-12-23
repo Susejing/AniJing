@@ -1397,7 +1397,20 @@
  * Registro — cuántas peticiones vio cada pasada y cómo eran. El
  * resto del plugin va igual: sillas, olas, despensas, campanas y
  * el job de avisos de la 0.9.30 intactos. */
-const VERSION = '0.9.33';
+/* v0.9.34 «EL TOPE HONESTO»: el registro del teléfono confesó el
+ * pecado de la 0.9.33 — Kino solo acepta timeoutMs de 1 a 25000 y
+ * la captura pedía 28000: cada vídeo rebotaba al instante con
+ * [invalid_request], sin abrir el navegador oculto siquiera.
+ * (1) EL TOPE: Math.min(25000, queda()-3000), lo máximo que Kino
+ * admite, en las dos pasadas. (2) UN TIMEOUT NO ABORTA: si la 1ª
+ * pasada se queda sin video jugable se anota en el Registro y la
+ * 2ª (captureAll) corre igual, porque el m3u8 del reproductor 100 %
+ * JavaScript llega tarde. (3) EL ID EN LA CONFESIÓN: los not_found
+ * internos de episodios llevan el id de la ficha, para cazar al
+ * fantasma «ficha ausente» que sigue apareciendo una vez por
+ * ronda. El resto del plugin va igual: sillas, olas, despensas,
+ * campanas y el job de avisos de la 0.9.30 intactos. */
+const VERSION = '0.9.34';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -9743,24 +9756,34 @@ function nksSonda(pag) {
 
 async function nksCapturar(url) {
   const headers = { Referer: BASE_NKS + '/' };
+  /* v0.9.34: Kino solo acepta timeoutMs de 1 a 25000 — la 0.9.33
+   * pedía 28000 y la petición rebotaba al instante con
+   * [invalid_request], sin captura alguna. Y un timeout de la 1ª
+   * pasada ya no aborta: se anota y la 2ª corre igual. */
+  const tope = () => Math.min(25000, Math.max(1000, queda() - 3000));
   let pag1 = null;
+  let fallo1 = null;
   try {
     pag1 = await kino.browser.capture(url, {
-      timeoutMs: Math.min(28000, Math.max(6000, queda() - 3000)),
+      timeoutMs: tope(),
       headers: headers
     });
   } catch (e) {
     const code = String((e && e.code) || '');
-    if (code === 'not_allowed' || code === 'browser_unavailable') CAP_OFF = true;
-    throw new Error('captura falló' + (code ? ' [' + code + ']' : '') + ': ' + String((e && e.message) || e).slice(0, 120));
+    if (code === 'not_allowed' || code === 'browser_unavailable') {
+      CAP_OFF = true;
+      throw new Error('captura falló' + (code ? ' [' + code + ']' : '') + ': ' + String((e && e.message) || e).slice(0, 120));
+    }
+    fallo1 = e;
+    log('nks: 1ª captura falló' + (code ? ' [' + code + ']' : '') + ': ' + String((e && e.message) || e).slice(0, 120));
   }
-  log('nks sonda 1: ' + nksSonda(pag1));
+  if (pag1) log('nks sonda 1: ' + nksSonda(pag1));
   let pick = elegirMedia((pag1 && pag1.media) || []);
   if ((!pick || !esManifiesto(pick.url, pick.mime)) && queda() > 8000) {
     if (kino.browser && kino.browser.captureAll) {
       try {
         const pag2 = await kino.browser.capture(url, {
-          timeoutMs: Math.min(28000, Math.max(6000, queda() - 3000)),
+          timeoutMs: tope(),
           captureAll: true,
           headers: headers
         });
@@ -9774,7 +9797,12 @@ async function nksCapturar(url) {
       log('nks: este Kino no trae captureAll, sin segunda pasada');
     }
   }
-  if (!pick) throw new Error('captura sin video (' + nksSonda(pag1) + ')');
+  if (!pick) {
+    const detalle = (fallo1
+      ? '1ª ' + String((fallo1 && fallo1.code) || 'sin código') + ' · '
+      : '') + nksSonda(pag1);
+    throw new Error('captura sin video (' + detalle + ')');
+  }
   const origen = origenDe((pag1 && pag1.finalUrl) || url);
   return {
     url: pick.url,
@@ -9876,19 +9904,19 @@ registrarFuente({
   async episodios(id) {
     const r = await traerNks('/es/anime/' + id);
     if (!r.ok || !r.text) {
-      throw kino.error('not_found', 'NekoStream: ficha ausente', {
+      throw kino.error('not_found', 'NekoStream: ficha ausente (' + id + ')', {
         userMessage: 'Esta serie ya no está en NekoStream. Búscala de nuevo.'
       });
     }
     const serie = nksInfoSerie(r.text);
     if (!serie.title) {
-      throw kino.error('not_found', 'NekoStream: ficha sin título', {
+      throw kino.error('not_found', 'NekoStream: ficha sin título (' + id + ')', {
         userMessage: 'Esta serie ya no está en NekoStream. Búscala de nuevo.'
       });
     }
     const eps = nksListaEpisodios(r.text, id);
     if (!eps.length) {
-      throw kino.error('not_found', 'NekoStream: sin episodios', {
+      throw kino.error('not_found', 'NekoStream: sin episodios (' + id + ')', {
         userMessage: 'Esta serie no tiene episodios publicados en NekoStream.'
       });
     }
