@@ -1,5 +1,30 @@
 // desde AnimeAV1, MonosChinos y LataAnime, con extractores para todos sus servidores.
 // Repositorio: https://github.com/Susejing/AniJing
+// v0.9.48 «EL EMBUDO DE LAS PUERTAS»: el chequeo de la 0.9.47 dejó el
+// diagnóstico fino y el usuario mandó la segunda tanda de capturas + un
+// log que sentenció las dos enfermedades que quedaban:
+// (1) EAS «EL EPISODIO MUDO»: la página del episodio (75 mil letras)
+//     NO declara NI data-epid NI iframes NI /ajax/, y el navegador
+//     oculto tampoco vio nada reproducible en 40 s — pero la puerta
+//     AJAX de su escuela Aniwatch sigue viva: el LISTADO de la serie
+//     (/ajax/v2/episode/list?id=<serie>) nombra nuestra serie y el
+//     ancla de NUESTRO capítulo lleva su data-id; con ese id, la
+//     puerta de siempre /ajax/v2/episode/servers abre. Ahora el
+//     resolve, si la página no declara servidores, baja por el
+//     listado del maestro; y si tampoco, censo v2 con el <title> de
+//     la página, las marcas de player (jwplayer/videojs/m3u8/…) y los
+//     ids candidatos. Además el fetch de la ficha de episodios()
+//     gana su segundo intento (los tres «no entregó la serie» del
+//     log eran tropiezos transitorios sin retry).
+// (2) JARA «LAS PORTADAS DEL MURO»: las tarjetas de AnimeJara van
+//     por el titleRail nativo, que NO manda Referer, y
+//     hj.animejara.com las rechaza en blanco (403, la sonda del
+//     vitral lo sabía). Los rieles pintados a mano con headers ya
+//     existían para IvAnime: ahora jara también los usa, con SU
+//     Referer de familia (la base ganadora de la ronda), y las
+//     portadas del SITIO se ven sin depender de que AniList esté de
+//     buen humor. El pintor además aprende que «-audio» es un
+//     idioma, no parte del título.
 // v0.9.47 «EL CHEQUEO DE SALUD»: el usuario reportó las cuatro fuentes
 // problemáticas con su log — jl, ayt, eas y jara — y pidió una revisión
 // profunda de TODO el plugin. El diagnóstico del log sentenció tres
@@ -1603,7 +1628,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.47';
+const VERSION = '0.9.48';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -4950,11 +4975,8 @@ async function easServersDeViejo(texto) {
  * un servidor directo o el multiserver nuevo, cuyas opciones se
  * descifran preguntándole a su propio endpoint. El iframe viejo queda
  * de respaldo por si vuelve. */
-async function easServersDe(html) {
+async function easServersDeId(epId, texto) {
 
-  const texto = String(html || '');
-  const wm = /\bdata-epid\s*=\s*["'](\d+)["']/i.exec(texto);
-  if (!wm) return easServersDeViejo(texto);
   const servers = [];
   const vistos = {};
   const agregar = function (u, tipo, nombre) {
@@ -4963,8 +4985,10 @@ async function easServersDe(html) {
     vistos[clave] = true;
     servers.push({ nombre: String(nombre || ''), url: u, tipo: tipo });
   };
-  const r = await traer(BASE_EAS + '/ajax/v2/episode/servers?episodeId=' + wm[1], { headers: EAS_AJAX, timeoutMs: 9000 });
-  if (!r.ok || !r.text) return easServersDeViejo(texto);
+  const r = await traer(BASE_EAS + '/ajax/v2/episode/servers?episodeId=' + epId, { headers: EAS_AJAX, timeoutMs: 9000 });
+  /* v0.9.48: con texto de respaldo se cae al iframe viejo; sin texto
+   * (llamada desde el embudo del listado) no hay a dónde caer. */
+  if (!r.ok || !r.text) return texto ? easServersDeViejo(texto) : [];
   /* la respuesta es JSON con el html adentro (y las comillas escapadas):
    * se parsea de verdad, no se caza a regex sobre el crudo */
   let plano = r.text;
@@ -5026,6 +5050,95 @@ async function easServersDe(html) {
     return (TIPO_ORDEN[a.tipo] || 20) - (TIPO_ORDEN[b.tipo] || 20);
   });
   return servers;
+}
+
+/* v0.9.48: la fachada de siempre — si la página trae data-epid se va
+ * derechos a su id; si no, el iframe viejo. El cuerpo vive arriba en
+ * easServersDeId para que el embudo lo reutilice. */
+async function easServersDe(html) {
+  const texto = String(html || '');
+  const wm = /\bdata-epid\s*=\s*["'](\d+)["']/i.exec(texto);
+  if (!wm) return easServersDeViejo(texto);
+  return await easServersDeId(wm[1], texto);
+}
+
+/* v0.9.48 «EL EMBUDO DE LAS PUERTAS»: el log del usuario mostró la
+ * página del episodio MUDA — 75 mil letras sin data-epid, sin iframes
+ * y sin /ajax/, y dos capturas de 20 s que no vieron nada jugable.
+ * Pero episodios() ya sabe que el id de la SERIE vive escondido en la
+ * página y que /ajax/v2/episode/list?id=<serie> devuelve el listado
+ * con las rutas /ver/<slug>/episodio-N. El embudo: se cosechan los
+ * ids candidatos de serie (los mismos pats de episodios), se pregunta
+ * a cada uno por el listado, se confirma que HABLE de esta serie (un
+ * id ajeno devuelve otra serie), se localiza la línea del episodio N
+ * y su data-id, y con ESE id de capítulo se abre la puerta de
+ * servidores de siempre (easServersDeId). Dos direcciones para el
+ * data-id: la ventana alrededor del ancla del episodio, y el tag con
+ * data-number=N. */
+async function easServersPorListado(slug, num, texto) {
+  const plano = String(texto || '');
+  /* mismos cosechadores de ids de serie que episodios() */
+  const candidatos = [];
+  const meterId = function (v) {
+    const t = String(v || '');
+    if (t && t !== '1' && candidatos.indexOf(t) === -1 && candidatos.length < 6) candidatos.push(t);
+  };
+  const pats = [
+    /\bdata-(?:show|anime|movie|media|serie)-?id\s*=\s*["'](\d+)["']/gi,
+    /\bdata-id\s*=\s*["'](\d+)["']/gi,
+    /(?:anime|show|movie|media|serie)[_-]?id["'\s:=]{1,4}["']?(\d{1,7})["']?/gi
+  ];
+  let m;
+  for (const p of pats) { while ((m = p.exec(plano))) meterId(m[1]); }
+  const epid = /\?ep=(\d+)/.exec(plano);
+  if (epid) meterId(epid[1]);
+  log('eas embudo: ' + candidatos.length + ' ids de serie en la página' + (candidatos.length ? ': ' + candidatos.join(',') : ''));
+  for (const idc of candidatos) {
+    if (queda() < 6000) break;
+    let ra = null;
+    try {
+      ra = await traer(BASE_EAS + '/ajax/v2/episode/list?id=' + idc, { headers: EAS_AJAX, timeoutMs: 9000 });
+    } catch (eA) { log('eas embudo id ' + idc + ' falló: ' + ((eA && eA.message) || eA)); continue; }
+    if (!ra || !ra.ok || !ra.text) { log('eas embudo id ' + idc + ': status ' + (ra ? ra.status : 'sin respuesta')); continue; }
+    /* decodificar: JSON con html adentro (barras escapadas) */
+    let lplano = ra.text;
+    try {
+      const j = JSON.parse(lplano);
+      const h = j && typeof j === 'object' ? (typeof j.html === 'string' ? j.html : (j.data && typeof j.data.html === 'string' ? j.data.html : '')) : '';
+      if (h) lplano = h;
+    } catch (eJ) {
+      lplano = String(lplano).replace(/\\\//g, '/').replace(/\\"/g, '"');
+    }
+    if (lplano.indexOf(slug) === -1) { log('eas embudo id ' + idc + ': habla de otra serie, fuera'); continue; }
+    /* localizar el episodio N y su data-id */
+    const reE = /\/ver\/([^"\/?#]+)\/episodio-(\d+)/g;
+    let epidN = '';
+    while ((m = reE.exec(lplano))) {
+      if (m[1] !== slug || parseInt(m[2], 10) !== num) continue;
+      const ini = Math.max(0, m.index - 300);
+      const fin = Math.min(lplano.length, m.index + m[0].length + 300);
+      const vent = lplano.slice(ini, fin);
+      const dId = /\bdata-id\s*=\s*["'](\d+)["']/i.exec(vent);
+      if (dId) { epidN = dId[1]; break; }
+    }
+    /* dirección dos: el tag con data-number=N y su data-id */
+    if (!epidN) {
+      const reN = /\bdata-number\s*=\s*["'](\d{1,4})["'][^>]*\bdata-id\s*=\s*["'](\d+)["']/gi;
+      while ((m = reN.exec(lplano))) {
+        if (parseInt(m[1], 10) === num) { epidN = m[2]; break; }
+      }
+      if (!epidN) {
+        const reN2 = /\bdata-id\s*=\s*["'](\d+)["'][^>]*\bdata-number\s*=\s*["'](\d{1,4})["']/gi;
+        while ((m = reN2.exec(lplano))) {
+          if (parseInt(m[2], 10) === num) { epidN = m[1]; break; }
+        }
+      }
+    }
+    if (!epidN) { log('eas embudo id ' + idc + ': habla de la serie pero no del episodio ' + num); continue; }
+    log('eas: episodio ' + num + ' de «' + slug + '» vive con id ' + epidN + ' (serie id ' + idc + ')');
+    return await easServersDeId(epidN, '');
+  }
+  return [];
 }
 
 registrarFuente({
@@ -5126,7 +5239,17 @@ registrarFuente({
   },
 
   async episodios(slug) {
-    const r = await traer(BASE_EAS + '/anime/' + slug, { headers: { Referer: BASE_EAS + '/' }, timeoutMs: 10000 });
+    const r0 = await traer(BASE_EAS + '/anime/' + slug, { headers: { Referer: BASE_EAS + '/' }, timeoutMs: 10000 });
+    let r = r0;
+    /* v0.9.48: la ficha tropieza a ratos (el log del usuario la vio
+     * caer 3 veces en 2 minutos y servir bien un minuto después).
+     * Mismo remedio de la casa: pausa corta y segundo intento antes
+     * de gritar. */
+    if (!r.ok || !r.text) {
+      log('eas ficha «' + slug + '»: status ' + r.status + ' — segundo intento');
+      await pausa(1500);
+      r = await traer(BASE_EAS + '/anime/' + slug, { headers: { Referer: BASE_EAS + '/' }, timeoutMs: 10000 });
+    }
     if (!r.ok || !r.text) {
       throw kino.error('unavailable', 'EstrenosAnime no entregó la serie', {
         userMessage: 'EstrenosAnime no respondió. Revisa tu conexión o inténtalo en un rato.'
@@ -5268,7 +5391,7 @@ registrarFuente({
     /* v0.6.4: los servidores se piden por AJAX y el multiserver nuevo
      * suelta sus opciones por su propio endpoint de descifre — sin
      * tocar nada. Si la puerta cambia, queda la captura del episodio. */
-    const servers = (await easServersDe(r.text)).concat(servidoresDePagina(r.text));
+    let servers = (await easServersDe(r.text)).concat(servidoresDePagina(r.text));
     /* v0.9.47 «El censo del episodio»: si la página no declaró NI un
      * servidor, el resolve cae directo a la captura a ciegas (el log
      * del usuario: captura cancelada y ni una palabra de por qué no
@@ -5285,6 +5408,36 @@ registrarFuente({
       const reA2 = /["']([^"']*\/ajax\/[^"']{2,110})["']/gi;
       while ((mI = reA2.exec(plano)) && ajaxs.length < 3) ajaxs.push(String(mI[1]).slice(0, 110));
       log('eas censo del episodio: data-epid ' + (epM ? epM[1] : 'no') + ' | iframes ' + (ifr.length ? ifr.join(' § ') : 'ninguno') + ' | ajax ' + (ajaxs.length ? ajaxs.join(' § ') : 'ninguna') + ' (' + plano.length + ' letras)');
+      /* v0.9.48 «censo v2»: el censo de la 0.9.47 sentenció la página
+       * muda (75 mil letras y ni una marca); ahora cuenta TAMBIÉN el
+       * título de la página, las marcas de player (para saber si el
+       * video se arma por JS en el navegador) y los ids candidatos
+       * que verá el embudo. */
+      const tt = /<title[^>]*>([\s\S]{0,160}?)<\/title>/i.exec(plano);
+      const marcas = [];
+      const marcasRe = [
+        ['jwplayer', /jwplayer/gi], ['videojs', /video(?:js|-player)/gi], ['plyr', /\bplyr/gi],
+        ['m3u8', /\.m3u8/gi], ['mp4', /\.mp4/gi], ['<video', /<video\b/gi], ['hls', /\bhls\b/gi],
+        ['document.write', /document\.write/gi], ['base64', /base64/gi], ['eval(', /\beval\s*\(/gi]
+      ];
+      for (const par of marcasRe) {
+        const nM = (plano.match(par[1]) || []).length;
+        if (nM) marcas.push(par[0] + '×' + nM);
+      }
+      const idsC = [];
+      const patsC = [
+        /\bdata-(?:show|anime|movie|media|serie)-?id\s*=\s*["'](\d+)["']/gi,
+        /\bdata-id\s*=\s*["'](\d+)["']/gi,
+        /(?:anime|show|movie|media|serie)[_-]?id["'\s:=]{1,4}["']?(\d{1,7})["']?/gi
+      ];
+      let mC;
+      for (const p of patsC) { while ((mC = p.exec(plano))) { if (idsC.indexOf(mC[1]) < 0 && idsC.length < 5) idsC.push(mC[1]); } }
+      log('eas censo v2: «' + (tt ? tt[1].replace(/\s+/g, ' ').trim().slice(0, 90) : 'sin título') + '» | marcas ' + (marcas.length ? marcas.join(' ') : 'ninguna') + ' | ids ' + (idsC.length ? idsC.join(',') : 'ninguno'));
+      /* v0.9.48 «EL EMBUDO»: la página muda pero la serie vive — se
+       * pregunta por el listado y se abre la puerta con el id del
+       * capítulo que salga. Solo si el embudo tampoco rinde se cae a
+       * la captura a ciegas. */
+      servers = servers.concat(await easServersPorListado(slug, num, r.text));
     }
     return await probarConCaptura(epUrl, servers, idx, function (i) {
       return 'eas:' + slug + ':' + num + ':' + i;
@@ -5367,7 +5520,10 @@ async function jaraTraerCatalogo(camino, opciones, num) {
  * era inocente. La 0.9.14 lo reintegra ya con el diagnóstico.) */
 function jaraTituloDeSlug(slug) {
   let s = String(slug || '');
-  s = s.replace(/-(?:sub-)?(?:castellano|espanol|latino)$/i, '');
+  /* v0.9.48: «audio» se une al strip — el Registro mostró al pintor
+   * preguntando por «…episode of savanaclaw audio»: el slug de jara
+   * arrastra el idioma como audio y ensuciaba la consulta. */
+  s = s.replace(/-(?:sub-)?(?:castellano|espanol|latino|audio)$/i, '');
   s = s.replace(/-(?:temporada|season)-\d+$/i, '');
   s = s.replace(/-s\d+$/i, '');
   return s.replace(/-/g, ' ').trim();
@@ -12779,7 +12935,17 @@ async function screen(arg) {
        * toque muere con «No se pudo abrir este título». */
       const primero = fila.items && fila.items[0] ? fila.items[0] : null;
       const esIva = !!(primero && primero.poster && typeof primero.poster === 'object' && primero.poster.source === 'plugin' && String(primero.poster.handle || '').indexOf('https://ivanime.buzz/') === 0);
-      if (!esIva) {
+      /* v0.9.48 «EL MURO DE LAS PORTADAS»: las tarjetas de jara traen
+       * su póster como string http (hj.animejara.com, que responde
+       * 403 desnudo — la sonda del vitral lo midió; henaojara.buzz o
+       * s4.anilist.co del pintor también pasan) pero viajaban por el
+       * titleRail nativo, SIN Referer, y el Registro del usuario
+       * mostró TODAS las filas grises mientras los vídeos sí corrían.
+       * Mismo remedio de IvAnime: riel pintado a mano con su Image y
+       * el Referer de la familia. */
+      const refFuenteJara = primero ? String(primero.ref || '').split(':')[0] : '';
+      const esJara = !!(refFuenteJara === 'jara' && primero && typeof primero.poster === 'string' && /^https?:\/\//.test(primero.poster));
+      if (!esIva && !esJara) {
         const riel = { type: 'titleRail', title: fila.title, items: fila.items };
         if (fila.ref) riel.ref = fila.ref;
         return riel;
@@ -12788,8 +12954,11 @@ async function screen(arg) {
       const items = fila.items || [];
       for (let i = 0; i < items.length && tarjetas.length < 12; i++) {
         const it = items[i];
-        const u = it && it.poster && typeof it.poster === 'object' && it.poster.source === 'plugin' ? String(it.poster.handle || '') : '';
-        if (u.indexOf('https://ivanime.buzz/') !== 0) continue;
+        const u = esJara
+          ? (typeof it.poster === 'string' && /^https:\/\//.test(it.poster) ? it.poster : '')
+          : (it && it.poster && typeof it.poster === 'object' && it.poster.source === 'plugin' ? String(it.poster.handle || '') : '');
+        if (esJara) { if (!u) continue; }
+        else if (u.indexOf('https://ivanime.buzz/') !== 0) continue;
         const tarjeta = {
           /* v0.6.19 «El patrón del pintor»: el ancho viaja EN la
            * imagen (el posterCard de MangaTrack, probado en el
@@ -12813,7 +12982,7 @@ async function screen(arg) {
             {
               type: 'Image', url: u, width: 120, aspect: '2:3',
               alt: String(it.title || ''), altEn: String(it.title || ''),
-              headers: { Referer: 'https://ivanime.buzz/', 'User-Agent': UA },
+              headers: { Referer: esJara ? jaraBaseDe() + '/' : 'https://ivanime.buzz/', 'User-Agent': UA },
               fallback: {
                 type: 'Column', padding: 16, crossAxisAlignment: 'center',
                 children: [{ type: 'Icon', name: 'movie', color: 'muted' }]
