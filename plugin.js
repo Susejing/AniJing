@@ -1477,7 +1477,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.42';
+const VERSION = '0.9.43';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -9657,12 +9657,18 @@ async function traerNks(camino, timeoutMs) {
  * reintenta UNA vez; el que llame decide qué hacer si persiste. */
 async function traerNksPaciente(camino) {
   const enPausa = (r) => !!(r && r.error && /(AniJing en pausa|too many requests|at most 60)/i.test(String(r.error.message || '')));
-  let r = await traerNks(camino);
-  if (r.ok || !enPausa(r)) return r;
-  const falta = Math.max(0, topePausaHasta - Date.now());
-  log('nks: Kino pausó las peticiones (' + falta + ' ms), espero y reintento');
-  if (typeof kino.sleep === 'function' && falta > 0) {
-    try { await kino.sleep(Math.min(falta + 300, 8300)); } catch (eD) {}
+  /* v0.9.43: dos reintentos en vez de uno - el telefono confeso
+   * fichas rojas cuando la pausa del tope de 60 seguia viva al
+   * volver del primer reintento. */
+  for (let i = 0; i < 3; i++) {
+    const r = await traerNks(camino);
+    if (r.ok || !enPausa(r)) return r;
+    if (i === 2) return r;
+    const falta = Math.max(0, topePausaHasta - Date.now());
+    log('nks: Kino pausó las peticiones (' + falta + ' ms), espero y reintento (' + (i + 2) + '/3)');
+    if (typeof kino.sleep === 'function' && falta > 0) {
+      try { await kino.sleep(Math.min(falta + 300, 8300)); } catch (eD) {}
+    }
   }
   return await traerNks(camino);
 }
@@ -9845,7 +9851,7 @@ function nksCaminoDe(ref) {
   const s = String(ref || '');
   if (s.indexOf('nks-cat:') === 0) {
     const slug = s.slice(8);
-    if (slug === 'semanal' || slug === 'populares' || slug === 'peliculas') return '/es/catalogo/' + slug;
+    if (slug === 'semanal' || slug === 'populares' || slug === 'peliculas' || slug === 'peliculas-global') return '/es/catalogo/' + slug;
     return '';
   }
   if (s.indexOf('nks-gen:') === 0) {
@@ -10155,6 +10161,7 @@ async function nksVideoSirve(url, tipo, proveedor, server) {
 function nksSubsUtiles(j) {
   const lista = (j && typeof j === 'object' && Array.isArray(j.subtitles)) ? j.subtitles : [];
   const utiles = [];
+  const convertibles = [];
   let descartadas = 0;
   for (let i = 0; i < lista.length; i++) {
     const t = lista[i];
@@ -10165,16 +10172,30 @@ function nksSubsUtiles(j) {
     const url = nksAbsoluta(t.url);
     if (url.indexOf(BASE_NKS + '/') !== 0) { descartadas++; continue; }
     let fmt = String(t.format || '').toLowerCase();
-    if (fmt !== 'vtt' && fmt !== 'srt') {
-      fmt = /\.vtt(?:[?#]|$)/i.test(url) ? 'vtt' : (/\.srt(?:[?#]|$)/i.test(url) ? 'srt' : '');
+    if (fmt !== 'vtt' && fmt !== 'srt' && fmt !== 'ass') {
+      fmt = /\.vtt(?:[?#]|$)/i.test(url) ? 'vtt' : (/\.srt(?:[?#]|$)/i.test(url) ? 'srt' : (/\.ass(?:[?#]|$)/i.test(url) ? 'ass' : ''));
     }
-    if (fmt !== 'vtt' && fmt !== 'srt') { descartadas++; continue; }
+    if (fmt !== 'vtt' && fmt !== 'srt' && fmt !== 'ass') { descartadas++; continue; }
     let ya = false;
     for (let u = 0; u < utiles.length; u++) if (utiles[u].url === url) ya = true;
+    for (let u = 0; u < convertibles.length; u++) if (convertibles[u].url === url) ya = true;
+    /* v0.9.43 «EL ESPAÑOL ASS»: la despensa guarda el español de
+     * algunos animes SOLO en formato .ass (The World's Strongest
+     * Witch: es-419 y es-ES, las «2 descartadas» del Registro de la
+     * 0.9.42) - Kino solo acepta vtt/srt por url, pero el contrato
+     * apiVersion 25 acepta el TEXTO descifrado inline (format
+     * vtt/srt, sin url, 2 MB). La pista ass viaja como CONVERTIBLE:
+     * se baja y se convierte a vtt recién cuando no hay pistas es
+     * vtt/srt por url y el aparato confiesa kino.pluginApiVersion
+     * >= 25 (el manifiesto declara el enhancement 25). */
+    if (fmt === 'ass') {
+      if (!ya && convertibles.length < 2) convertibles.push({ lang: 'es', url: url, format: 'ass' });
+      continue;
+    }
     if (!ya) utiles.push({ lang: 'es', url: url, format: fmt });
     if (utiles.length >= 3) break;
   }
-  return { utiles: utiles, descartadas: descartadas };
+  return { utiles: utiles, convertibles: convertibles, descartadas: descartadas };
 }
 
 async function nksSubSirve(s) {
@@ -10193,6 +10214,113 @@ async function nksSubsVerificadas(subs) {
   return buenas;
 }
 
+/* v0.9.43: ¿el aparato acepta pistas de subtitulos como TEXTO?
+ * El contrato apiVersion 25 (Kino 0.9.86+) admite Stream.subtitles
+ * con {lang, text, format} sin url - el manifiesto lo declara como
+ * enhancement "25" y Kino lo reporta en kino.pluginApiVersion. Un
+ * Kino viejo ni se entera (la clave se ignora) y aqui el gate de
+ * runtime evita construir pistas text que no sabria leer. */
+function nksTextoSubsOk() {
+  try { return typeof kino.pluginApiVersion === 'number' && kino.pluginApiVersion >= 25; }
+  catch (e) { return false; }
+}
+
+/* v0.9.43: convierte un .ass a WEBVTT para entregarlo como texto.
+ * Solo interesa [Events]: la linea Format: da el orden de campos
+ * (con fallback al clasico Layer,Start,End,Style,Name,...,Text),
+ * cada Dialogue: trae Start (0:MM:SS.cc), End y el Text con tags
+ * {...} que se quitan, \\N que se vuelve salto de linea y \\h
+ * espacio duro. Las lineas Comment: se ignoran. Sale ordenado por
+ * inicio, con encabezado WEBVTT y tope ~1,9 MB por seguridad. */
+function nksAssAVtt(textoAss) {
+  const texto = String(textoAss || '');
+  if (!texto) return '';
+  const CAMPOS_STD = ['layer', 'start', 'end', 'style', 'name', 'marginl', 'marginr', 'marginv', 'effect', 'text'];
+  let enEvents = false;
+  let campos = null;
+  const pares = [];
+  const re = /^Dialogue\s*:\s*/i;
+  for (let i = 0; i < texto.length; i) {
+    let fin = texto.indexOf('\n', i);
+    if (fin === -1) fin = texto.length;
+    let linea = texto.slice(i, fin);
+    if (linea.charAt(linea.length - 1) === '\r') linea = linea.slice(0, -1);
+    i = fin + 1;
+    const l = linea.replace(/^\uFEFF/, '');
+    if (/^\s*\[Events\]/i.test(l)) { enEvents = true; continue; }
+    if (/^\s*\[/.test(l)) { if (enEvents) break; continue; }
+    if (!enEvents) continue;
+    if (/^Format\s*:/i.test(l)) {
+      campos = l.replace(/^Format\s*:\s*/i, '').split(',').map(function (c) { return c.trim().toLowerCase(); });
+      continue;
+    }
+    if (/^Comment\s*:/i.test(l)) continue;
+    if (!re.test(l)) continue;
+    if (!campos) campos = CAMPOS_STD.slice();
+    /* el Text es la ultima columna y puede llevar comas: se corta
+     * por las primeras n-1 comas y el resto ES el texto. */
+    const crudo = l.replace(re, '');
+    const n = campos.length;
+    const celdas = [];
+    let resto = crudo;
+    for (let p = 0; p < n - 1; p++) {
+      const coma = resto.indexOf(',');
+      if (coma === -1) { celdas.push(resto); resto = ''; break; }
+      celdas.push(resto.slice(0, coma));
+      resto = resto.slice(coma + 1);
+    }
+    const iStart = campos.indexOf('start');
+    const iEnd = campos.indexOf('end');
+    if (iStart < 0 || iEnd < 0) continue;
+    const inicio = nksTiempoAssVtt(celdas[iStart]);
+    const termina = nksTiempoAssVtt(celdas[iEnd]);
+    if (!inicio || !termina) continue;
+    const cuerpo = resto
+      .replace(/\{[^}]*\}/g, '')
+      .replace(/\\N|\\n/gi, '\n')
+      .replace(/\\h/g, ' ')
+      .trim();
+    if (!cuerpo) continue;
+    pares.push({ s: inicio, e: termina, t: cuerpo });
+  }
+  if (!pares.length) return '';
+  pares.sort(function (a, b) { return a.s === b.s ? 0 : (a.s < b.s ? -1 : 1); });
+  let vtt = 'WEBVTT\n\n';
+  for (let p = 0; p < pares.length; p++) {
+    vtt += pares[p].s + ' --> ' + pares[p].e + '\n' + pares[p].t + '\n\n';
+    if (vtt.length > 1900000) break;
+  }
+  return vtt.slice(0, 1900000);
+}
+
+/* 0:MM:SS.cc del ass → 00:MM:SS.mmm del vtt */
+function nksTiempoAssVtt(t) {
+  const m = /^(\d+):(\d{1,2}):(\d{1,2})[.,](\d{1,3})$/.exec(String(t || '').trim());
+  if (!m) return '';
+  const cs = String(m[4]).padStart(2, '0').slice(0, 3);
+  const mmm = (m[4].length === 2) ? (cs + '0') : cs;
+  return m[1].padStart(2, '0') + ':' + m[2].padStart(2, '0') + ':' + m[3].padStart(2, '0') + '.' + mmm;
+}
+
+/* v0.9.43: baja la pista ass de la despensa y la entrega ya
+ * convertida como {lang:'es', text, format:'vtt'} - o null si no
+ * abre, no convierte o el aparato no acepta texto (gate). */
+async function nksSubTexto(ass) {
+  if (!ass || !ass.url || !nksTextoSubsOk()) return null;
+  try {
+    const r = await traer(ass.url, { maxBytes: 1000000, headers: { Referer: BASE_NKS + '/' }, timeoutMs: 8000, cuerpoSiempre: true });
+    if (!r || !r.ok || !r.text) return null;
+    const vtt = nksAssAVtt(r.text);
+    if (!vtt) return null;
+    log('nks subs: pista es ass convertida a vtt (' + Math.round(vtt.length / 1024) + ' KB de texto)');
+    return { lang: 'es', text: vtt, format: 'vtt' };
+  } catch (e) {
+    log('nks subs: pista ass no abre · ' + String((e && e.message) || e).slice(0, 60));
+    return null;
+  }
+}
+
+
 async function nksSubsLocales(vidId, vidEp) {
   const fuentes = [{ source: 'local', extra: '' }, { source: 'open', extra: '&check_original=1' }];
   const salas = await Promise.all(fuentes.map(async function (f) {
@@ -10208,6 +10336,7 @@ async function nksSubsLocales(vidId, vidEp) {
     }
   }));
   const utiles = [];
+  const convertibles = [];
   for (let i = 0; i < salas.length; i++) {
     const r = salas[i].r;
     if (!r || r.status === 202) {
@@ -10221,14 +10350,19 @@ async function nksSubsLocales(vidId, vidEp) {
     let j = null;
     try { j = JSON.parse(r.text); } catch (eJ) {}
     const info = nksSubsUtiles(j);
-    log('nks subs locales [' + salas[i].f + ']: ' + ((j && typeof j === 'object' && Array.isArray(j.subtitles)) ? j.subtitles.length : 0) + ' pista(s)' + (info.utiles.length ? ' · ES ' + info.utiles.map(function (x) { return x.format; }).join('/') : '') + (info.descartadas ? ' · ' + info.descartadas + ' descartada(s)' : ''));
+    log('nks subs locales [' + salas[i].f + ']: ' + ((j && typeof j === 'object' && Array.isArray(j.subtitles)) ? j.subtitles.length : 0) + ' pista(s)' + (info.utiles.length ? ' · ES ' + info.utiles.map(function (x) { return x.format; }).join('/') : '') + (info.convertibles.length ? ' · ES ass convertible ' + info.convertibles.length : '') + (info.descartadas ? ' · ' + info.descartadas + ' descartada(s)' : ''));
     for (let u = 0; u < info.utiles.length; u++) {
       let ya = false;
       for (let y = 0; y < utiles.length; y++) if (utiles[y].url === info.utiles[u].url) ya = true;
       if (!ya) utiles.push(info.utiles[u]);
     }
+    for (let u = 0; u < info.convertibles.length; u++) {
+      let ya = false;
+      for (let y = 0; y < convertibles.length; y++) if (convertibles[y].url === info.convertibles[u].url) ya = true;
+      if (!ya) convertibles.push(info.convertibles[u]);
+    }
   }
-  return utiles.slice(0, 2);
+  return { urls: utiles.slice(0, 2), ass: convertibles.slice(0, 2) };
 }
 
 async function nksApiPlay(id, num) {
@@ -10303,9 +10437,13 @@ async function nksApiPlay(id, num) {
       /* v0.9.41: cada respuesta trae su arsenal de subtitulos - se
        * caza la pista espanola util (vtt/srt en host propio) y la
        * marca spanishHls (el hls ya trae el espanol adentro). */
-      const subsInfo = (j && typeof j === 'object') ? nksSubsUtiles(j) : { utiles: [], descartadas: 0 };
+      const subsInfo = (j && typeof j === 'object') ? nksSubsUtiles(j) : { utiles: [], convertibles: [], descartadas: 0 };
       const subsEs = subsInfo.utiles;
+      const assEs = subsInfo.convertibles;
       const spanishHls = !!(j && typeof j === 'object' && j.spanishHls);
+      if (assEs.length && !subsEs.length) {
+        log('nks subs [' + proveedor + (server ? ' · ' + server : '') + ']: ' + assEs.length + ' pista(s) es ass (solo convertibles a texto, el stream no las trae)');
+      }
       if (tipo !== 'embed') {
         log('nks subs [' + proveedor + (server ? ' · ' + server : '') + ']: ' + ((j && typeof j === 'object' && Array.isArray(j.subtitles)) ? j.subtitles.length : 0) + ' pista(s)' + (subsEs.length ? ' · ES ' + subsEs.map(function (x) { return x.format; }).join('/') : '') + (spanishHls ? ' · spanishHls SI' : '') + (subsInfo.descartadas ? ' · ' + subsInfo.descartadas + ' descartada(s)' : ''));
       }
@@ -10322,10 +10460,17 @@ async function nksApiPlay(id, num) {
       if (esMp4) {
         if (await nksVideoSirve(url, tipo || '', proveedor, server)) {
           let subsMp4 = subsEs.slice(0, 2);
-          if (!subsMp4.length && !spanishHls) subsMp4 = await nksSubsLocales(vidId, vidEp);
+          let subTexto = null;
+          if (!subsMp4.length && !spanishHls) {
+            const despensa = await nksSubsLocales(vidId, vidEp);
+            subsMp4 = despensa.urls;
+            if (!subsMp4.length && despensa.ass.length) subTexto = await nksSubTexto(despensa.ass[0]);
+          }
           subsMp4 = await nksSubsVerificadas(subsMp4);
-          log('nks via directa: MP4 que SI abre [proveedor ' + proveedor + (server ? ', ' + server : '') + '] - una sola pieza al player' + (subsMp4.length ? ' + ' + subsMp4.length + ' pista(s) ES' : ''));
-          return { url: url, tipo: 'mp4', como: proveedor, subs: subsMp4 };
+          const todas = subsMp4.slice(0, 2);
+          if (subTexto && todas.length < 2) todas.push(subTexto);
+          log('nks via directa: MP4 que SI abre [proveedor ' + proveedor + (server ? ', ' + server : '') + '] - una sola pieza al player' + (todas.length ? ' + ' + todas.length + ' pista(s) ES' : ''));
+          return { url: url, tipo: 'mp4', como: proveedor, subs: todas };
         }
       } else if (!respaldo) {
         if (await nksVideoSirve(url, tipo || '', proveedor, server)) {
@@ -10375,9 +10520,11 @@ async function nksApiPlay(id, num) {
      * (softsub: video crudo), el limpio toma el relevo para que el
      * espanol de la despensa sea el unico subtitle en pantalla. */
     let despensaEs = null; /* null = todavia no consultada */
+    const textoOk = nksTextoSubsOk();
     const respaldoSinEs = !((respaldo.subsEs && respaldo.subsEs.length) || respaldo.spanishHls);
     if (respaldoSinEs && despensaEs === null) despensaEs = await nksSubsLocales(vidId, vidEp);
-    if (respaldoSinEs && despensaEs && despensaEs.length) {
+    const despensaTieneEs = !!(despensaEs && (despensaEs.urls.length || (textoOk && despensaEs.ass.length)));
+    if (respaldoSinEs && despensaTieneEs) {
       for (let c = 0; c < candidatos.length; c++) {
         const cand = candidatos[c];
         if (!/softsub/i.test(String(cand.server || ''))) continue;
@@ -10390,11 +10537,24 @@ async function nksApiPlay(id, num) {
       }
     }
     let subs = (respaldo.subsEs && respaldo.subsEs.length) ? respaldo.subsEs.slice(0, 2) : [];
+    let subTexto = null;
     if (!subs.length && despensaEs === null) despensaEs = await nksSubsLocales(vidId, vidEp);
-    if (!subs.length) subs = (despensaEs || []).slice(0, 2);
+    if (!subs.length && despensaEs) subs = despensaEs.urls.slice(0, 2);
     subs = await nksSubsVerificadas(subs);
-    log('nks via directa: sin mp4 entre los proveedores - el respaldo ' + respaldo.tipo + ' [proveedor ' + respaldo.como + ']' + (subs.length ? ' + ' + subs.length + ' pista(s) ES' : '') + (respaldo.spanishHls ? ' (spanishHls)' : '') + (/softsub/i.test(String(respaldo.server || '')) ? ' (stream limpio)' : ''));
-    return { url: respaldo.url, tipo: respaldo.tipo, como: respaldo.como, subs: subs };
+    /* v0.9.43 «EL ESPAÑOL ASS»: si ni el stream ni la despensa
+     * traen pista es por url, pero la despensa guarda una ass
+     * convertible y el aparato acepta texto, se convierte y se
+     * entrega como pista inline al lado del stream. */
+    if (!subs.length && despensaEs && despensaEs.ass.length && textoOk) {
+      subTexto = await nksSubTexto(despensaEs.ass[0]);
+      if (subTexto) {
+        log('nks via directa: el espanol solo vive en una pista ass - convertida a texto y entregada inline');
+      }
+    }
+    const todas = subs.slice(0, 2);
+    if (subTexto && todas.length < 2) todas.push(subTexto);
+    log('nks via directa: sin mp4 entre los proveedores - el respaldo ' + respaldo.tipo + ' [proveedor ' + respaldo.como + ']' + (todas.length ? ' + ' + todas.length + ' pista(s) ES' : '') + (respaldo.spanishHls ? ' (spanishHls)' : '') + (/softsub/i.test(String(respaldo.server || '')) ? ' (stream limpio)' : ''));
+    return { url: respaldo.url, tipo: respaldo.tipo, como: respaldo.como, subs: todas };
   }
   return { url: '', confesiones: confesiones.join(' | ') };
 }
@@ -10424,13 +10584,22 @@ registrarFuente({
   },
 
   async portada(solo) {
+    /* v0.9.43 «EL CATÁLOGO»: de 6 a 10 filas - el sitio no tiene
+     * un catálogo único (los slugs «todos»/«lista» dan 404), se
+     * arma por filas: las películas globales y tres géneros más
+     * (ciencia ficción, comedia, drama) para explorar más allá del
+     * semanal/populares. */
     let defs = [
       { id: 'nks-semanal', titulo: 'Top semanal · NekoStream', ref: 'nks-cat:semanal' },
       { id: 'nks-populares', titulo: 'Populares · NekoStream', ref: 'nks-cat:populares' },
       { id: 'nks-peliculas', titulo: 'Películas · NekoStream', ref: 'nks-cat:peliculas' },
+      { id: 'nks-peliculas-global', titulo: 'Películas (global) · NekoStream', ref: 'nks-cat:peliculas-global' },
       { id: 'nks-gen-accion', titulo: 'Acción · NekoStream', ref: 'nks-gen:accion' },
       { id: 'nks-gen-romance', titulo: 'Romance · NekoStream', ref: 'nks-gen:romance' },
-      { id: 'nks-gen-fantasia', titulo: 'Fantasía · NekoStream', ref: 'nks-gen:fantasia' }
+      { id: 'nks-gen-fantasia', titulo: 'Fantasía · NekoStream', ref: 'nks-gen:fantasia' },
+      { id: 'nks-gen-ciencia-ficcion', titulo: 'Ciencia ficción · NekoStream', ref: 'nks-gen:ciencia-ficcion' },
+      { id: 'nks-gen-comedia', titulo: 'Comedia · NekoStream', ref: 'nks-gen:comedia' },
+      { id: 'nks-gen-drama', titulo: 'Drama · NekoStream', ref: 'nks-gen:drama' }
     ];
     if (solo === true) {
       const nucleo = NUCLEO_TODAS.nks;
@@ -10541,7 +10710,13 @@ registrarFuente({
           headers: { Referer: BASE_NKS + '/', 'User-Agent': UA }
         };
         if (directa.subs && directa.subs.length) {
-          streamNks.subtitles = directa.subs.map(function (x) { return { lang: 'es', url: x.url, format: x.format }; });
+          /* v0.9.43: la pista puede viajar por url (vtt/srt en el
+           * host declarado) o como TEXTO inline (ass convertida,
+           * contrato apiVersion 25 - {lang, text, format}). */
+          streamNks.subtitles = directa.subs.map(function (x) {
+            if (x && x.text) return { lang: 'es', text: x.text, format: 'vtt' };
+            return { lang: 'es', url: x.url, format: x.format };
+          });
           log('nks resolve: ' + directa.subs.length + ' pista(s) de subtitulos en espanol al lado del stream');
         }
         return streamNks;
@@ -10728,6 +10903,20 @@ function casaDeVieja() {
   try {
     const d = kino.storage.get('ajCasa:' + VERSION);
     if (d && Array.isArray(d.filas) && d.filas.length && d.filas.every(formaFilaSana)) return d.filas;
+    /* v0.9.43: tras actualizar, la llave 'ajCasa:VERSION' nace
+     * vacia y el home frio tiraba el error rojo aunque la
+     * VERSION MADRE guardo una casa sana (casaDe si hereda,
+     * casaDeVieja no) - el mensaje rojo «AnimeAV1 no armo
+     * ninguna fila» del telefono fue exactamente eso. Ahora la
+     * vieja tambien mira a la madre via el indice de viviendas. */
+    const madre = viviendasDe('ajViviendasCasa').casa;
+    if (madre && madre !== VERSION) {
+      const dh = kino.storage.get('ajCasa:' + madre);
+      if (dh && Array.isArray(dh.filas) && dh.filas.length && dh.filas.every(formaFilaSana)) {
+        log('casa vieja heredada de la ' + madre + ' (misma forma)');
+        return dh.filas;
+      }
+    }
   } catch (eC) {}
   return null;
 }
