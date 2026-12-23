@@ -1,5 +1,35 @@
 // desde AnimeAV1, MonosChinos y LataAnime, con extractores para todos sus servidores.
 // Repositorio: https://github.com/Susejing/AniJing
+// v0.9.45 «LA CARA NUEVA DE LA VITRINA»: el Inicio se viste de cine —
+// el patrón de la pantalla de TeleLatino (xuper-plugin/kino-plugin-
+// telelatino) pintado al estilo de la casa, SIN tocar la capa de
+// datos (cargarPantalla, olas, bodega y tope de 55 KB intactos):
+// (1) LA VITRINA GIRA SOLA: los destacados suben a un PageView de
+//     heroCards con autoPlayMs 7 s — cada uno con «Ver ahora»
+//     (go.play: Kino abre la serie y arranca el episodio) y
+//     «Detalles» (la ficha de siempre). Los swipes nativos jubilan
+//     a heroAvanza/heroRetrocede (siguen atendidos por compatibilidad)
+//     y el contador «n de m» se retira: los puntos del PageView ya
+//     lo dicen. Un héroe solitario pinta su heroCard suelto.
+// (2) EL MOSAICO DE LA EXPLORA: los chips de género suben a un
+//     GridView de 2 columnas (fichas por roles de color, etiqueta
+//     bold, la activa con el realce de Kino) con «Todos» primero;
+//     el mismo camino de siempre (generoChip, que ahora también lee
+//     el arg de una ficha). En «Todas» el mosaico es la CINTA DE
+//     FUENTES: fichas 160x96 con arte de fondo (el póster de la
+//     primera tarjeta de cada fuente) y velo surface 0.6 — el paseo
+//     del ejemplo «TV en vivo»; el toque es el evento «fuente» de
+//     toda la vida.
+// (3) EL TOP 10 DE LA CASA: el riel más surtido sube al podio —
+//     número gigante (style hero, muted) asomado tras el póster 2:3
+//     corrido 32 dp, el patrón del Top 10 de TeleLatino; la fila que
+//     lo prestó NO se repite abajo (igual que su featured no viaja
+//     en las filas). Solo con 3+ tarjetas con arte http; el género
+//     activo lo apaga (su catálogo es una sola fila).
+// Los encabezados de fuente de «Todas» pasan a h4 bold (la jerarquía
+// del ejemplo), y TODO lo demás (sigues, olas, bodega, búsqueda,
+// Emisión, Noticias, tema azul, reproductor, widget, catálogo SQLite)
+// queda exactamente como estaba.
 // v0.9.44 «LA PONDEROSA HERENCIA DEL SDK»: seis piezas del Kino nuevo
 // (1.1.1, apiVersion hasta 42) entran de golpe, TODAS como enhancements
 // (la base sigue en apiVersion 20, un Kino viejo ignora lo que no
@@ -1507,7 +1537,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.44';
+const VERSION = '0.9.45';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -12086,6 +12116,141 @@ function cuerpoEmision(state, cuerpo) {
   cuerpo.push({ type: 'Text', text: 'Horarios por AniFeed · AniList', textEn: 'Schedule by AniFeed · AniList', style: 'caption' });
 }
 
+/* v0.9.45 «LA CARA NUEVA DE LA VITRINA»: el kit de pintura del
+ * Inicio nuevo — tres piezas del patrón TeleLatino adaptadas a los
+ * datos de la casa (nada de red aquí: todo sale del estado que ya
+ * viaja). */
+const AJ_ESCALA = [16, 24, 32, 40, 48, 64, 80, 96, 120, 160, 200, 240, 320, 400, 480, 560, 640];
+function ajFit(n) {
+  const v = AJ_ESCALA.find(function (s) { return s >= n; });
+  return v || 640;
+}
+
+function headingAj(es, en) {
+  return { type: 'Text', text: es, textEn: en, style: 'h4', bold: true };
+}
+
+/* EL MOSAICO DE LA EXPLORA: con catálogo de géneros (av1/lat/az) un
+ * GridView de 2 columnas con «Todos» primero (fichas por roles de
+ * color, la activa realzada; el toque es generoChip con su ref en
+ * el arg — el evento ya sabía leer el value de los chips y ahora
+ * también el arg de una ficha). En «Todas» la cinta de fuentes:
+ * cada ficha con el póster de su primera tarjeta de fondo y velo
+ * surface 0.6 (sin arte, ficha de color), el toque el evento
+ * «fuente» de toda la vida. Sin filas no hay mosaico (el esqueleto
+ * manda). */
+function mosaicoExplora(state, filas) {
+  if (!Array.isArray(filas) || !filas.length) return [];
+  const fuente = fuenteDePantalla(state);
+  const generos = fuente !== 'todas' ? generosDeFuente(fuente) : [];
+  if (generos.length) {
+    const ROLES = ['primaryContainer', 'surfaceVariant'];
+    const ficha = function (ref, label, activa, i) {
+      return {
+        type: 'Card', key: 'gen-' + (ref || 'todos'), flush: true, radius: 'large',
+        background: ROLES[i % 2], selected: activa,
+        onTap: { event: 'generoChip', arg: ref },
+        children: [{
+          type: 'Column', height: 96, mainAxisAlignment: 'center', crossAxisAlignment: 'center',
+          padding: { x: 8, y: 4 },
+          children: [{ type: 'Text', text: label, textEn: label, style: 'h5', bold: true, textAlign: 'center', maxLines: 2 }]
+        }]
+      };
+    };
+    const sel = String(state.genero || '');
+    const fichas = [ficha('', 'Todos', !sel, 0)].concat(
+      generos.slice(0, 8).map(function (g, i) { return ficha(g.ref, g.label, sel === g.ref, i + 1); })
+    );
+    return [
+      headingAj('Explora por género', 'Explore by genre'),
+      { type: 'GridView', key: 'mosaicoGeneros', columns: 2, gap: 8, children: fichas }
+    ];
+  }
+  if (fuente !== 'todas') return [];
+  /* la cinta de fuentes: el arte sale del propio estado — el póster
+   * de la primera tarjeta que cada fuente aportó a «Todas». */
+  const primera = {};
+  for (const fila of filas) {
+    const fid = fila.fuente || '';
+    if (primera[fid] === undefined) primera[fid] = (fila.items && fila.items[0]) || null;
+  }
+  const etiqueta = function (nombre) {
+    return { type: 'Text', text: nombre, textEn: nombre, style: 'h5', bold: true, maxLines: 2 };
+  };
+  const fichas2 = FUENTES_PANTALLA.map(function (x) {
+    const p = primera[x.id];
+    const poster = p && typeof p.poster === 'string' && p.poster ? p.poster : '';
+    const hijos = poster
+      ? [
+          { type: 'Image', url: poster, fit: 'cover', alt: x.nombre, altEn: x.nombre, positioned: { left: 0, top: 0, right: 0, bottom: 0 } },
+          { type: 'Column', background: 'surface', opacity: 0.6, children: [], positioned: { left: 0, top: 0, right: 0, bottom: 0 } },
+          Object.assign(etiqueta(x.nombre), { positioned: { left: 12, right: 12, bottom: 10 } })
+        ]
+      : [{
+          type: 'Column', height: 96, mainAxisAlignment: 'center', crossAxisAlignment: 'center', padding: { x: 8 },
+          children: [etiqueta(x.nombre)]
+        }];
+    return {
+      type: 'Card', key: 'fuente-' + x.id, flush: true, radius: 'large', width: 160,
+      background: x.id === fuente ? 'primaryContainer' : 'surfaceVariant',
+      selected: x.id === fuente,
+      onTap: { event: 'fuente', arg: x.id },
+      children: [{ type: 'Stack', height: 96, children: hijos }]
+    };
+  });
+  return [
+    headingAj('Explora las fuentes', 'Explore the sources'),
+    { type: 'SingleChildScrollView', key: 'cintaFuentes', direction: 'horizontal', gap: 8, children: fichas2 }
+  ];
+}
+
+/* EL TOP 10 DE LA CASA: el riel más surtido sube al podio — número
+ * gigante (style hero, muted) asomado tras el póster 2:3 corrido
+ * 32 dp, el patrón del Top 10 de TeleLatino. Devuelve la fila que
+ * prestó las tarjetas (para que NO se repita abajo) y el nodo; sin
+ * 3+ tarjetas con arte http no hay podio. */
+function filaTop10(state, filas) {
+  if (!Array.isArray(filas) || !filas.length) return null;
+  if (String(state.genero || '')) return null;
+  let filaTop = null;
+  for (const fila of filas) {
+    const items = Array.isArray(fila.items) ? fila.items : [];
+    if (items.length >= 3 && (!filaTop || items.length > (filaTop.items || []).length)) filaTop = fila;
+  }
+  if (!filaTop) return null;
+  const conArte = (filaTop.items || []).filter(function (it) {
+    return it && ((typeof it.poster === 'string' && it.poster) || (typeof it.backdrop === 'string' && it.backdrop));
+  }).slice(0, 10);
+  if (conArte.length < 3) return null;
+  const fuenteF = fuenteValida(state.fuente) || 'todas';
+  const titulo = fuenteF === 'todas' ? 'Top 10 en AniJing' : 'Top 10 en ' + ((FUENTES[fuenteF] && FUENTES[fuenteF].etiqueta) || 'AniJing');
+  const h = esTv() ? 200 : 160;
+  const shift = 32;
+  const celdas = conArte.map(function (it, i) {
+    return {
+      type: 'Stack', key: 'top-' + i,
+      width: ajFit(shift + Math.round((h * 2) / 3)), height: h,
+      onTap: { go: { title: {
+        ref: String(it.ref || ''),
+        kind: it.kind === 'movie' ? 'movie' : 'series',
+        id: String(it.id || it.ref || ''),
+        title: String(it.title || '')
+      } } },
+      children: [
+        { type: 'Text', text: String(i + 1), textEn: String(i + 1), style: 'hero', bold: true, color: 'muted', positioned: { left: 0, bottom: 0 } },
+        { type: 'Image', url: (typeof it.poster === 'string' && it.poster) ? it.poster : it.backdrop, aspect: '2:3', fit: 'cover', height: h, radius: 'medium', alt: String(it.title || ''), altEn: String(it.title || ''), positioned: { left: shift, top: 0 } }
+      ]
+    };
+  });
+  return {
+    fila: filaTop,
+    nodo: [
+      headingAj(titulo, titulo),
+      { type: 'SingleChildScrollView', key: 'top10', direction: 'horizontal', gap: 12, children: celdas }
+    ]
+  };
+}
+
 async function screen(arg) {
   const a = arg || {};
   const state = a.state && typeof a.state === 'object' ? a.state : {};
@@ -12139,28 +12304,31 @@ async function screen(arg) {
     cuerpo.push(esqueletoRiel());
     cuerpo.push(esqueletoRiel());
   } else {
-    if (hero) {
-      const heroNodo = { type: 'heroCard', title: hero.title, text: hero.texto };
-      if (hero.imagen) heroNodo.image = hero.imagen;
-      /* v0.6.97 «EL CARRUSEL DE LA VITRINA»: los swipes del heroCard
-       * giran la vitrina (Kino 0.9.82: en la TV responden a
-       * Izquierda/Derecha cuando el foco no tiene más a dónde ir; un
-       * Kino viejo los ignora y los botones siguen mandando). La
-       * izquierda del dedo pasa al siguiente, la derecha al previo. */
-      if (heroLista.length > 1) {
-        heroNodo.onSwipeLeft = 'heroAvanza';
-        heroNodo.onSwipeRight = 'heroRetrocede';
-      }
-      /* v0.6.20: el go.title del destacado también viaja con su
-       * pasaporte completo (id + title) — un botón no es un item
-       * del lienzo y Kino necesita las señas para abrirlo. */
-      heroNodo.buttons = [{ type: 'ElevatedButton', labelText: 'Ver la serie', onPressed: { go: { title: { ref: hero.ref, kind: 'series', id: String(hero.id || hero.ref), title: String(hero.title || '') } } } }];
-      cuerpo.push(heroNodo);
-      if (heroLista.length > 1) {
-        cuerpo.push(esTv()
-          ? { type: 'Text', text: 'Con Izquierda y Derecha del mando cambias de destacado · ' + (heroIdxSafe + 1) + ' de ' + heroLista.length, textEn: 'Use Left and Right on the remote to change the featured · ' + (heroIdxSafe + 1) + ' of ' + heroLista.length, style: 'caption' }
-          : { type: 'Text', text: 'Desliza la vitrina para otro destacado · ' + (heroIdxSafe + 1) + ' de ' + heroLista.length, textEn: 'Swipe the showcase for another featured · ' + (heroIdxSafe + 1) + ' of ' + heroLista.length, style: 'caption' });
-      }
+    /* v0.9.45 «LA CARA NUEVA DE LA VITRINA»: la vitrina gira sola —
+     * un PageView de heroCards (el patrón de la pantalla de
+     * TeleLatino, pintado al estilo de la casa): cada destacado con
+     * sus dos botones — «Ver ahora» (go.play: Kino abre la serie y
+     * arranca el episodio) y «Detalles» (la ficha de siempre). Los
+     * swipes nativos del PageView jubilan los eventos
+     * heroAvanza/heroRetrocede (siguen atendidos por si un estado
+     * viejo los manda) y el contador «n de m» se retira: los puntos
+     * del PageView ya lo dicen. Un héroe solitario pinta su heroCard
+     * suelto, como siempre. */
+    const heroSlide = function (h) {
+      const h2 = h || {};
+      const senas = { ref: String(h2.ref || ''), kind: 'series', id: String(h2.id || h2.ref || ''), title: String(h2.title || '') };
+      const n = { type: 'heroCard', title: String(h2.title || ''), text: String(h2.texto || ''), height: esTv() ? 400 : 320 };
+      if (h2.imagen) n.image = h2.imagen;
+      n.buttons = [
+        { type: 'ElevatedButton', icon: 'play', labelText: 'Ver ahora', labelTextEn: 'Watch now', onPressed: { go: { play: senas } } },
+        { type: 'TextButton', labelText: 'Detalles', labelTextEn: 'Details', onPressed: { go: { title: senas } } }
+      ];
+      return n;
+    };
+    if (heroLista.length > 1) {
+      cuerpo.push({ type: 'PageView', key: 'vitrina', autoPlayMs: 7000, viewportFraction: 1, children: heroLista.map(heroSlide) });
+    } else if (hero) {
+      cuerpo.push(heroSlide(hero));
     }
     /* v0.7.0 «SIGUE POR AQUÍ»: el riel de lo anotado, arriba de las
      * secciones, con su chip del episodio donde quedó. La tarjeta
@@ -12185,23 +12353,19 @@ async function screen(arg) {
         })
       });
     }
-    /* v0.8.0 «NUEVO A LA VISTA»: los chips de género — SOLO en la
-     * vista de una fuente con catálogo real de género (av1/lat/az);
-     * «Todos» es el valor vacío, tocado devuelve el catálogo entero
-     * (servido de bodega). El valor vive en el estado (genero) y el
-     * evento 'generoChip' responde: Kino manda el value del chip. */
-    const generosFuente = state.fuente && state.fuente !== 'todas' ? generosDeFuente(state.fuente) : [];
-    if (generosFuente.length) {
-      cuerpo.push({
-        type: 'Chips',
-        key: 'generosFila',
-        options: [{ value: '', label: 'Todos', labelEn: 'All' }].concat(generosFuente.map(function (g) {
-          return { value: g.ref, label: String(g.label).slice(0, 30) };
-        })),
-        value: String(state.genero || ''),
-        onChanged: 'generoChip'
-      });
-    }
+    /* v0.9.45 «EL MOSAICO DE LA EXPLORA»: los chips de género suben
+     * al mosaico (y en «Todas» entra la cinta de fuentes) — el
+     * valor sigue viviendo en el estado (genero) y el evento
+     * 'generoChip' responde igual; ahora también lee el arg de una
+     * ficha, no solo el value de un chip. */
+    cuerpo.push.apply(cuerpo, mosaicoExplora(state, filas));
+    /* v0.9.45 «EL TOP 10 DE LA CASA»: el riel más surtido sube al
+     * podio y NO se repite abajo (la fila que prestó sus tarjetas
+     * sale de los rieles). Con un género activo no hay podio: su
+     * catálogo es una sola fila. */
+    const top10 = filaTop10(state, filas);
+    if (top10) cuerpo.push.apply(cuerpo, top10.nodo);
+    const filasRieles = top10 ? filas.filter(function (f) { return f !== top10.fila; }) : filas;
     const rielDe = function (fila) {
       /* v0.6.17 «La ventanilla del lienzo»: el titleRail nativo está
        * bien para las fuentes sin muro, pero el lienzo de este Kino no
@@ -12303,7 +12467,7 @@ async function screen(arg) {
          su aire para que el scroll se lea por partes, no amontonado. */
       const bloques = [];
       const vistos = {};
-      for (const fila of filas) {
+      for (const fila of filasRieles) {
         const fid = fila.fuente || 'av1';
         if (!vistos[fid]) {
           vistos[fid] = true;
@@ -12318,7 +12482,7 @@ async function screen(arg) {
         const hijos = [{
           type: 'Text',
           text: f ? f.etiqueta : b.fuente,
-          style: 'h3',
+          style: 'h4', bold: true,
           tooltip: 'Ver solo esta fuente',
           tooltipEn: 'Show this source only',
           onTap: { event: 'fuente', arg: b.fuente }
@@ -12327,7 +12491,7 @@ async function screen(arg) {
         cuerpo.push({ type: 'Column', gap: 12, children: hijos });
       }
     } else {
-      for (const fila of filas) cuerpo.push(rielDe(fila));
+      for (const fila of filasRieles) cuerpo.push(rielDe(fila));
     }
     /* v0.6.98 «EL RELOJ DE LA JORNADA»: los que no llegaron viajan en
      * el estado con su marca; el re-arma no sirve bodega. */
@@ -12565,7 +12729,10 @@ async function screenEvent(e) {
    * (los chips redibujan con el valor de siempre). */
   if (nombre === 'generoChip') {
     const fId = fuenteDePantalla(state);
-    const refSel = String(ev.value || '');
+    /* v0.9.45: el evento llega de dos puertas — el value de un chip
+     * (que ya no existe en el árbol) o el arg de una ficha del
+     * mosaico. El arg manda igual; sin ambos, «Todos». */
+    const refSel = String(ev.value || ev.arg || '');
     const listaG = generosDeFuente(fId);
     const gSel = listaG.filter(function (x) { return x.ref === refSel; })[0] || null;
     const fSel = FUENTES[fId] || null;
