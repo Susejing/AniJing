@@ -1477,7 +1477,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.41';
+const VERSION = '0.9.42';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -10363,10 +10363,37 @@ async function nksApiPlay(id, num) {
         confesiones.push((cand.server || cand.como) + ' con subs no abre');
       }
     }
+    /* v0.9.42 «EL RELEVO LIMPIO»: el telefono confeso que con el
+     * respaldo del reanime el espanol de la despensa VIAJA al lado
+     * del stream pero Kino muestra los subs INGLES que trae el
+     * video (quemados en H-SUB o embebidos en el manifiesto) - Even
+     * the Student Council salio en ingles con 2 pistas ES ya
+     * entregadas, y Goblin/Kurumi salieron en espanol solo porque
+     * el relevo entrego el stream softsub de anikoto, que no trae
+     * ningun sub adentro. La regla nueva: si el respaldo no trae
+     * espanol propio, la despensa si, y hay un candidato LIMPIO
+     * (softsub: video crudo), el limpio toma el relevo para que el
+     * espanol de la despensa sea el unico subtitle en pantalla. */
+    let despensaEs = null; /* null = todavia no consultada */
+    const respaldoSinEs = !((respaldo.subsEs && respaldo.subsEs.length) || respaldo.spanishHls);
+    if (respaldoSinEs && despensaEs === null) despensaEs = await nksSubsLocales(vidId, vidEp);
+    if (respaldoSinEs && despensaEs && despensaEs.length) {
+      for (let c = 0; c < candidatos.length; c++) {
+        const cand = candidatos[c];
+        if (!/softsub/i.test(String(cand.server || ''))) continue;
+        if (await nksVideoSirve(cand.url, cand.tipo, cand.como, cand.server)) {
+          log('nks via directa: ' + cand.tipo + ' LIMPIO (softsub) [proveedor ' + cand.como + (cand.server ? ', ' + cand.server : '') + '] toma el relevo del respaldo para el espanol de la despensa');
+          respaldo = cand;
+          break;
+        }
+        confesiones.push((cand.server || cand.como) + ' limpio no abre');
+      }
+    }
     let subs = (respaldo.subsEs && respaldo.subsEs.length) ? respaldo.subsEs.slice(0, 2) : [];
-    if (!subs.length) subs = await nksSubsLocales(vidId, vidEp);
+    if (!subs.length && despensaEs === null) despensaEs = await nksSubsLocales(vidId, vidEp);
+    if (!subs.length) subs = (despensaEs || []).slice(0, 2);
     subs = await nksSubsVerificadas(subs);
-    log('nks via directa: sin mp4 entre los proveedores - el respaldo ' + respaldo.tipo + ' [proveedor ' + respaldo.como + ']' + (subs.length ? ' + ' + subs.length + ' pista(s) ES' : '') + (respaldo.spanishHls ? ' (spanishHls)' : ''));
+    log('nks via directa: sin mp4 entre los proveedores - el respaldo ' + respaldo.tipo + ' [proveedor ' + respaldo.como + ']' + (subs.length ? ' + ' + subs.length + ' pista(s) ES' : '') + (respaldo.spanishHls ? ' (spanishHls)' : '') + (/softsub/i.test(String(respaldo.server || '')) ? ' (stream limpio)' : ''));
     return { url: respaldo.url, tipo: respaldo.tipo, como: respaldo.como, subs: subs };
   }
   return { url: '', confesiones: confesiones.join(' | ') };
