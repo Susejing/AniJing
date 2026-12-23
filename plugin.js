@@ -1477,7 +1477,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.38';
+const VERSION = '0.9.39';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -10046,10 +10046,44 @@ function nksAbsoluta(u) {
   return BASE_NKS + '/' + t;
 }
 
-/* v0.9.38: la SONDA DE APERTURA — un video que no abre no es un
- * video: el m3u8 debe confesar #EXTM3U, el mpd XML, el binario al
- * menos status 200. El 502 del server caído se ve AQUÍ antes de que
- * Kino reviente frente al usuario. */
+/* v0.9.39 «LA PRUEBA DEL SEGMENTO»: el teléfono confesó que el
+ * manifiesto ABRE (200 · #EXTM3U · ABIERTO) y Kino aún así muere en
+ * los SEGMENTOS (segment_class=media, 502 ×8) — un manifiesto vivo
+ * con segmentos muertos NO es un video. La sonda baja un nivel: del
+ * m3u8 toma la primera entrada (variante .m3u8 o segmento), resuelve
+ * su ruta contra el manifiesto y la ABRE también; solo entonces dice
+ * ABIERTO. Si el segmento no sirve, nksApiPlay salta ese server
+ * (skip_servers, como el player del sitio) y busca otro que sirva
+ * de punta a punta. El Registro gana el m3u8 al desnudo y la URL del
+ * segmento: el host dueño del 502 queda a la vista. */
+function nksRutaRelativa(base, camino) {
+  const t = String(camino || '').trim();
+  if (!t) return '';
+  if (/^https?:\/\//i.test(t)) return t;
+  if (t.charAt(0) === '/') return BASE_NKS + t;
+  const b = String(base || '').split('#')[0].split('?')[0];
+  const corte = b.lastIndexOf('/');
+  return (corte >= 0 ? b.slice(0, corte) : BASE_NKS) + '/' + t;
+}
+
+async function nksSegmentoSirve(url, proveedor, server) {
+  const etiqueta = 'nks segmento [' + proveedor + (server ? ' · ' + server : '') + ']';
+  try {
+    const r = await traer(url, {
+      maxBytes: 2048,
+      headers: { Referer: BASE_NKS + '/' },
+      timeoutMs: 6000,
+      cuerpoSiempre: true
+    });
+    const bien = !!(r && r.ok);
+    log(etiqueta + ': ' + ((r && r.status) || 'sin estado') + (bien ? ' · ABIERTO' : ' · no abre') + ' · ' + String(url).slice(0, 160));
+    return bien;
+  } catch (e) {
+    log(etiqueta + ': reventó (' + String((e && e.message) || e).slice(0, 60) + ') · ' + String(url).slice(0, 160));
+    return false;
+  }
+}
+
 async function nksVideoSirve(url, tipo, proveedor, server) {
   const esHls = tipo === 'hls' || /\.m3u8(?:[?#]|$)/i.test(url);
   const esDash = tipo === 'dash' || /\.mpd(?:[?#]|$)/i.test(url);
@@ -10069,7 +10103,51 @@ async function nksVideoSirve(url, tipo, proveedor, server) {
       else bien = true;
     }
     log(etiqueta + ': ' + (r.status || 'sin estado') + (bien ? ' · ABIERTO' : ' · no abre · ' + cuerpo.slice(0, 60).replace(/\s+/g, ' ')));
-    return bien;
+    if (!bien) return false;
+    if (esHls) {
+      /* v0.9.39: el m3u8 al desnudo en el Registro — de qué host son
+       * sus entradas y quién es el dueño del 502 se ve aquí. */
+      log('nks m3u8 [' + proveedor + (server ? ' · ' + server : '') + ']: ' + cuerpo.slice(0, 200).replace(/\s+/g, ' '));
+      let cuerpoM = cuerpo;
+      let urlM = String(url);
+      for (let nivel = 0; nivel < 2; nivel++) {
+        let entrada = '';
+        for (const ln of cuerpoM.split(/\r?\n/)) {
+          const t = ln.trim();
+          if (t && t.charAt(0) !== '#') { entrada = t; break; }
+        }
+        if (!entrada) return true; /* manifiesto válido sin lista visible */
+        const urlE = nksRutaRelativa(urlM, entrada);
+        if (/\.m3u8(?:[?#]|$)/i.test(urlE)) {
+          const rV = await traer(urlE, {
+            maxBytes: 16384,
+            headers: { Referer: BASE_NKS + '/' },
+            timeoutMs: 6000,
+            cuerpoSiempre: true
+          });
+          if (!rV.ok) {
+            log('nks variante [' + proveedor + (server ? ' · ' + server : '') + ']: ' + (rV.status || 'sin estado') + ' · no abre · ' + String(rV.text || '').slice(0, 60).replace(/\s+/g, ' '));
+            return false;
+          }
+          log('nks variante [' + proveedor + (server ? ' · ' + server : '') + ']: ' + (rV.status || 'sin estado') + ' · ABIERTO · ' + urlE.slice(0, 160));
+          cuerpoM = String(rV.text || '');
+          urlM = urlE;
+          continue;
+        }
+        /* la primera entrada es el segmento: ABRIRLO */
+        return await nksSegmentoSirve(urlE, proveedor, server);
+      }
+      return await nksSegmentoSirve(urlM, proveedor, server);
+    }
+    if (esDash) {
+      /* dash: si el manifiesto confiesa una URL de medios se abre;
+       * sin candidata a la vista el manifiesto decide (como antes). */
+      const m = /(?:media|source|href)\s*=\s*"([^"]+\.(?:m4s|mp4|ts))"/i.exec(cuerpo)
+        || /https?:\/\/[^"'\s<>]+\.m4s/i.exec(cuerpo);
+      if (m) return await nksSegmentoSirve(nksRutaRelativa(url, m[1]), proveedor, server);
+      return true;
+    }
+    return true;
   } catch (e) {
     log(etiqueta + ': reventó (' + String((e && e.message) || e).slice(0, 60) + ')');
     return false;
