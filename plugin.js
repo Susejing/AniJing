@@ -1,5 +1,27 @@
 // desde AnimeAV1, MonosChinos y LataAnime, con extractores para todos sus servidores.
 // Repositorio: https://github.com/Susejing/AniJing
+// v0.9.49 «EL DIQUE DEL TOPE»: el log de las 15:39-15:48 tras publicar
+// la 0.9.48 no mostraba fuentes muertas sino un BOUCLE: Kino rechazaba
+// con «too many requests in one call (at most 60)» y el plugin, cada
+// 8 s, volvía a apuñalar el mismo contador — 9 minutos de saturación
+// auto-sostenida en la que jl (2 fetches), jara (4 bases por fila) y
+// eas rebotaban SIN haber tocado sus sitios. Cada actualización vacía
+// las bodegas de portadas y todo se pidió en frío a la vez, pero la
+// reacción agravó la causa. Tres remiendos:
+// (1) EL DIQUE ESCALONADO: la pausa tras el tope ya no es fija de 8 s:
+//     si el tope vuelve a sonar en menos de un minuto, el descanso
+//     dobla (8→16→32… hasta 60 s) y el contador de Kino por fin
+//     drena. El Registro lo nombra: «descanso N s».
+// (2) LA RONDA QUIETA: jaraTraerRonda ya no re-sondea las 4 bases ni
+//     reabre la ronda cuando el rebote es del tope o de nuestra
+//     propia pausa — el rebote se devuelve tal cual (antes: 4 bases
+//     × 5 filas = 20 apuñales por armado).
+// (3) LA PANTALLA HONESTA: si una portada queda vacía CON el tope
+//     activo, ya no se muestra «esta fuente no trajo nada»: se lanza
+//     'unavailable' con el mensaje del tope («espera un minuto y
+//     vuelve a probar») y el botón Reintentar sigue ahí; el texto
+//     del errorState muestra la verdad del fallo, no la genérica
+//     que culpaba a la red.
 // v0.9.48 «EL EMBUDO DE LAS PUERTAS»: el chequeo de la 0.9.47 dejó el
 // diagnóstico fino y el usuario mandó la segunda tanda de capturas + un
 // log que sentenció las dos enfermedades que quedaban:
@@ -1628,7 +1650,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.48';
+const VERSION = '0.9.49';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -1782,6 +1804,21 @@ function b64Latin1(s) {
  * unos segundos y traer responde al instante SIN llamar a kino.fetch. */
 let topePausaHasta = 0;
 const TOPE_PAUSA_MS = 8000;
+/* v0.9.49 «EL DIQUE DEL TOPE»: el Registro de las 15:39-15:48 sentenció
+ * el bucle: Kino satura su contador de 60 peticiones (una ventana que
+ * RODA entre llamadas — una pantalla de 2 fetches rebotaba a los
+ * segundos de la anterior), y el plugin volvía a apuñalarlo cada 8 s
+ * durante 9 minutos, alimentando el contador con rebotes y sin dejarlo
+ * drenar NUNCA. El dique: la pausa ESCALA (8→16→32→60 s) mientras el
+ * tope siga cascando seguido, y se reinicia sola tras un minuto de
+ * calma. ultimoTopeT además marca la ÚLTIMA VEZ que Kino rechazó de
+ * verdad, para que la pantalla sepa decir la verdad («tope activo»)
+ * en vez del mentiroso «esta fuente no trajo nada». */
+let topePausaMs = TOPE_PAUSA_MS;
+let ultimoTopeT = 0;
+function topeActivo() {
+  return Date.now() - ultimoTopeT < 20000;
+}
 
 /* Solo para el banco de pruebas: reabre la puerta entre tests. */
 function topePausaReset() { topePausaHasta = 0; }
@@ -1864,8 +1901,11 @@ async function traer(url, opciones) {
   } catch (e) {
     const msgE = String((e && e.message) || e);
     if (/too many requests|at most 60/i.test(msgE) && Date.now() >= topePausaHasta) {
-      topePausaHasta = Date.now() + TOPE_PAUSA_MS;
-      log('Kino: tope de 60 peticiones de la llamada alcanzado, pauso mis intentos unos segundos');
+      const ahoraT = Date.now();
+      topePausaMs = (ahoraT - ultimoTopeT < 60000) ? Math.min(60000, topePausaMs * 2) : TOPE_PAUSA_MS;
+      ultimoTopeT = ahoraT;
+      topePausaHasta = ahoraT + topePausaMs;
+      log('Kino: tope de 60 peticiones de la llamada alcanzado, descanso ' + Math.round(topePausaMs / 1000) + ' s (apuñalarlo cada 8 s lo mantenía saturado)');
     }
     return { ok: false, status: 0, url: url, text: '', error: e };
   }
@@ -5786,6 +5826,12 @@ async function jaraTraerRonda(camino, opciones, sirve) {
   if (jaraGanadoraFija) {
     const r0 = await traer(ganadora + camino, Object.assign({ headers: { Referer: ganadora + '/' } }, o));
     if (r0.ok && r0.text && (!sirve || sirve(r0))) { jaraFracasos = 0; return r0; }
+    /* v0.9.49 «EL DIQUE»: un rebote del TOPE de Kino no es la base
+     * muerta — es el contador saturado o nuestra propia pausa, y re-
+     * sondear las 4 bases por cada fila solo quemaba más peticiones
+     * (el Registro de las 15:40: 4 bases × 5 filas = 20 apuñales por
+     * armado). El rebote se devuelve tal cual y la ronda queda quieta. */
+    if (/AniJing en pausa|at most 60/i.test(motivoDeR(r0))) return r0;
     if (r0.status === 0) {
       /* muerta de verdad (DNS/red/timeout): se reabre la ronda. Un 404
        * CON cuerpo o una página sin tarjetas NO reabren: el dominio
@@ -12266,8 +12312,13 @@ async function cargarPantalla(fuente, saltarCache) {
     if (ausentes.length) log('pantalla «todas» con reloj: no llegaron ' + ausentes.join(', '));
     if (pantallaOla2.length) log('pantalla «todas»: la ola 2 trae ' + pantallaOla2.join(', '));
     if (!filas.length) {
+      /* v0.9.49 «EL DIQUE»: en «todas» pasa igual — si el tope de
+       * Kino está activo, el mensaje culpa a la red y miente. */
+      const dique = topeActivo();
       throw kino.error('unavailable', 'ninguna fuente armó la portada', {
-        userMessage: 'Ninguna fuente respondió. Revisa tu conexión o inténtalo en un rato.'
+        userMessage: dique
+          ? 'Kino alcanzó su tope de peticiones (60 por rato). Espera un minuto y vuelve a probar.'
+          : 'Ninguna fuente respondió. Revisa tu conexión o inténtalo en un rato.'
       });
     }
   } else {
@@ -12278,7 +12329,18 @@ async function cargarPantalla(fuente, saltarCache) {
     log('pantalla «' + fuente + '» pidiendo al sitio…');
     filas = await f.portada();
     if (!Array.isArray(filas) || !filas.length) {
-      log('pantalla «' + fuente + '» queda VACÍA: la portada de ' + f.id + ' no trajo filas');
+      /* v0.9.49 «EL DIQUE»: si el vacío nace del TOPE de Kino, la
+       * pantalla no puede decir «esta fuente no trajo nada» — la
+       * fuente quizá está perfecta y lo saturado es el contador.
+       * Se nombra al tope en el Registro y se lanza 'unavailable'
+       * con mensaje honesto: el botón Reintentar sigue ahí. */
+      const dique = topeActivo();
+      log('pantalla «' + fuente + '» queda VACÍA: la portada de ' + f.id + ' no trajo filas' + (dique ? ' (tope de Kino activo)' : ''));
+      if (dique) {
+        throw kino.error('unavailable', 'tope de Kino activo', {
+          userMessage: 'Kino alcanzó su tope de peticiones (60 por rato). Espera un minuto y vuelve a probar.'
+        });
+      }
       return { filas: [], hero: null, heroes: [] };
     }
     for (const fila of filas) {
@@ -12838,7 +12900,10 @@ async function screen(arg) {
      * APARTE (cuerpoMundo/cuerpoExplorar): aquí no se toca «cuerpo»,
      * que el Inicio de siempre no viaja dos veces. */
   } else if (state.errorPantalla === true) {
-    cuerpo.push({ type: 'errorState', title: 'No se pudo cargar', text: 'Ninguna fuente respondió. Revisa tu conexión y vuelve a probar.' });
+    /* v0.9.49 «EL DIQUE»: el error muestra SU propia verdad (el
+     * userMessage del fallo, p. ej. el tope de Kino) en vez del
+     * texto genérico que culpaba a la red. */
+    cuerpo.push({ type: 'errorState', title: 'No se pudo cargar', text: String(state.errorTexto || 'Ninguna fuente respondió. Revisa tu conexión y vuelve a probar.') });
     cuerpo.push({ type: 'Button', labelText: 'Reintentar', onPressed: 'recargar', alignSelf: 'center' });
   } else if (filas && !filas.length) {
     cuerpo.push({ type: 'emptyState', title: 'Nada por ahora', text: 'Esta fuente no trajo nada en este momento. Prueba con otra o vuelve más tarde.', icon: 'movie' });
@@ -13266,7 +13331,7 @@ async function screenEvent(e) {
     } catch (err) {
       log('cargar la pantalla falló', (err && err.message) || String(err));
 
-      return { state: { fuente: fuente, errorPantalla: true } };
+      return { state: { fuente: fuente, errorPantalla: true, errorTexto: (err && err.userMessage) || null } };
     }
   }
   /* v0.6.9: «revisionAon» se retira junto a AnimeOnline; si un estado
@@ -13324,7 +13389,7 @@ async function screenEvent(e) {
       return rta;
     } catch (err) {
       log('cargar «' + nueva + '» falló', (err && err.message) || String(err));
-      return { state: { fuente: nueva, errorPantalla: true, elegirFuentes: false, tab: 'inicio' } };
+      return { state: { fuente: nueva, errorPantalla: true, errorTexto: (err && err.userMessage) || null, elegirFuentes: false, tab: 'inicio' } };
     }
   }
   if (nombre === 'fuente') {
@@ -13342,7 +13407,7 @@ async function screenEvent(e) {
       return rta;
     } catch (err) {
       log('cargar «' + nueva + '» falló', (err && err.message) || String(err));
-      return { state: { fuente: nueva, errorPantalla: true, elegirFuentes: false, tab: 'inicio' } };
+      return { state: { fuente: nueva, errorPantalla: true, errorTexto: (err && err.userMessage) || null, elegirFuentes: false, tab: 'inicio' } };
     }
   }
   /* v0.8.0 «NUEVO A LA VISTA»: el chip de género tocado. Tomar un
