@@ -1364,7 +1364,17 @@
  * muerta. apiVersion 20 intacta, sin enhancements: Chips y badges
  * son del lienzo viejo; un Kino que no los dibujara los ignora con
  * log. */
-const VERSION = '0.9.30';
+/* v0.9.31 «EL BLINDAJE DEL TELEVISOR»: (1) LA CAMPANA DE EPISODIOS —
+ * episodios() era la única llamada con fetches directos y SIN campana
+ * propia (los 40 TIMEOUT del Monitor: un DNS muerto la dejaba colgada
+ * hasta que Kino la mataba); ahora la campana corta (9 s, 10 en TV) y
+ * el aviso es el honesto del plugin, no el rojo. (2) LA DESPENSA VIEJA
+ * — cuando la primera ola del home no llegó (red lenta de la TV, DNS
+ * dormido), el home ya no tira el error: si la despensa guarda un
+ * retrato ANTERIOR de forma sana, se sirve tal cual y la interfaz
+ * abre; la próxima apertura trae fresco. El resto va igual: sillas,
+ * olas, despensas y el job de avisos de la 0.9.30 intactos. */
+const VERSION = '0.9.31';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -9636,6 +9646,19 @@ function casaDe() {
   } catch (eC) {}
   return null;
 }
+/* v0.9.31 «LA DESPENSA VIEJA»: el mismo retrato de casaDe sin la
+ * revisión de frescura — solo de forma sana. La sirve el home cuando
+ * la primera ola no llegó: en la TV (y en cualquier aparato con la
+ * red apurada) la interfaz abre con lo que ya se armó alguna vez, en
+ * vez del error honesto. Fría de verdad (nunca hubo un home bueno)
+ * sigue tirando el aviso de siempre. */
+function casaDeVieja() {
+  try {
+    const d = kino.storage.get('ajCasa:' + VERSION);
+    if (d && Array.isArray(d.filas) && d.filas.length && d.filas.every(formaFilaSana)) return d.filas;
+  } catch (eC) {}
+  return null;
+}
 function casaGuarda(filas, vida) {
   try {
     const p = JSON.stringify(filas);
@@ -9742,6 +9765,13 @@ async function homeUnaVez() {
     if (rtas[i]) for (const fila of rtas[i]) filas.push(Object.assign({}, fila, { title: tituloContado(fila.title, Array.isArray(fila.items) ? fila.items.length : 0) }));
   }
   if (!filas.length && errores.length) {
+    /* v0.9.31: antes del error honesto, la despensa VIEJA (el
+     * blindaje del televisor: la interfaz abre con lo ya armado). */
+    const vieja1 = casaDeVieja();
+    if (vieja1) {
+      log('home: la red falló, sirviendo la despensa vieja (' + vieja1.length + ' filas)');
+      return vieja1;
+    }
     const e = errores[0];
     if (e && e.userMessage) throw e;
     throw kino.error('unavailable', 'ninguna fuente armó portada', {
@@ -9751,6 +9781,13 @@ async function homeUnaVez() {
   /* v0.9.0: si lo que pasó fue que TODAS quedaron debiendo la campana,
    * el home honesto también lo dice (antes: un home vacío sin motivo). */
   if (!filas.length && !errores.length && tardonas) {
+    /* v0.9.31: aquí manda el blindaje del televisor: la primera ola no
+     * llegó pero la casa ya se armó alguna vez → se sirve la vieja. */
+    const vieja2 = casaDeVieja();
+    if (vieja2) {
+      log('home: la primera ola no llegó, sirviendo la despensa vieja (' + vieja2.length + ' filas)');
+      return vieja2;
+    }
     throw kino.error('unavailable', 'ninguna fuente llegó a la campana', {
       userMessage: 'Las fuentes tardaron demasiado. Revisa tu conexión y vuelve a intentarlo.'
     });
@@ -9833,7 +9870,31 @@ async function episodes(ref) {
       userMessage: 'Ese título ya no es válido. Búscalo de nuevo.'
     });
   }
-  const rta = await FUENTES[p.fuente].episodios(p.partes[0]);
+  /* v0.9.31 «LA CAMPANA DE EPISODIOS»: la única llamada que quedaba
+   * sin campana propia (los 40 TIMEOUT del Monitor: un DNS muerto la
+   * colgaba hasta que Kino la mataba a los 15-20 s). La campana corta
+   * (9 s, 10 en la TV) y el aviso es el honesto del plugin. El rechazo
+   * tardío de la fuente viaja con su catch colgado desde el inicio —
+   * la lección del rechazo huérfano de la 0.9.15. */
+  let falloE = null;
+  const vigilado = FUENTES[p.fuente].episodios(p.partes[0]).catch(function (eE) {
+    falloE = eE;
+    return null;
+  });
+  const campanaE = campanaReloj(esTv() ? 10000 : 9000);
+  let tarasE = false;
+  let rta;
+  if (campanaE) {
+    rta = await Promise.race([vigilado, campanaE.then(function () { tarasE = true; return null; })]);
+  } else {
+    rta = await vigilado;
+  }
+  if (falloE) throw falloE;
+  if (tarasE) {
+    throw kino.error('unavailable', 'episodios: no llegó a la campana', {
+      userMessage: 'Esa fuente tardó demasiado en traer los episodios. Inténtalo de nuevo en un momento.'
+    });
+  }
   /* v0.7.0: anota título y póster de la serie para vestir la tarjeta
    * del riel «Sigue por aquí» (la forma {series, episodes} del
    * agregador; lista plana: solo el póster del primer item). */
