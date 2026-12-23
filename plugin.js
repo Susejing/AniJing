@@ -1428,7 +1428,27 @@
  * error es honesto (unavailable, «Kino está descansando»), jamás un
  * not_found mentiroso. El resto del plugin va igual: sillas, olas,
  * despensas, campanas y el job de avisos de la 0.9.30 intactos. */
-const VERSION = '0.9.35';
+/* v0.9.36 «LA VÍA DIRECTA»: la sonda de la 0.9.35 CONFESÓ las
+ * entrañas del reproductor: llama a /api/play (sin query → POST),
+ * /api/subtitulos-locales/<id>/<ep> y /api/presencia, y CERO peticiones
+ * de m3u8 en 25 s — la URL del video viaja en la RESPUESTA de
+ * /api/play, invisible para la captura (que solo ve peticiones): el
+ * m3u8 no se pide NUNCA hasta que el usuario toca play. La cura es no
+ * usar el navegador: nksApiPlay trae el HTML del reproductor con fetch
+ * plano, busca el m3u8 incrustado o el token csrf (la escuela jkanime
+ * del dueño del sitio: meta csrf-token + POST con _token), llama a
+ * /api/play con formas acotadas (form _token, JSON anime/episodio, GET
+ * con parámetros) y loguea cada intento: si pesca el m3u8 el video
+ * sale en SEGUNDOS sin navegador; si no, la sonda del HTML y de cada
+ * respuesta queda en el Registro para cerrar la forma exacta. La
+ * captura de 3 pasadas queda como respaldo. Además: (1) portada, hoja
+ * y buscar usan traerNksPaciente (la pantalla fría ya no muere con
+ * «no armó ninguna fila» por la pausa del tope de 60); (2) el póster
+ * de la tarjeta PREFIERE el hash que va DESPUÉS de su strong — el
+ * orden del sitio es [rango][strong][img] y el vecino de atrás ya no
+ * gana (el póster ajeno de Bleach en la fila semanal); (3) la sonda
+ * enseña hasta 6 URLs sin repetir. El resto intacto. */
+const VERSION = '0.9.36';
 const BASE_AV1 = 'https://animeav1.com';
 const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
@@ -9679,13 +9699,24 @@ function nksTarjetas(html) {
     if (!ancla || vistos[ancla.id]) continue;
     vistos[ancla.id] = true;
     const item = { id: 'nks-' + ancla.id, ref: 'nks:' + ancla.id, title: titulo.slice(0, 200), kind: 'series' };
+    /* v0.9.36: el orden del sitio es [rango][strong][img] — el póster
+     * PROPIO va DESPUÉS del strong y el del vecino de atrás, ANTES:
+     * con «más cercano» a ciegas el img ajeno ganaba cuando quedaba
+     * más pegado al strong que el propio (el póster de Bleach en la
+     * fila semanal de Apothecary). Ahora GANA el hash que va después
+     * del fin del strong; si no hay ninguno (tarjeta rara) se cae al
+     * más cercano de siempre para no dejar la fila gris. */
     let dPoster = 2501;
+    let dPos = 2501;
+    let posterPos = '';
     for (let i = 0; i < posters.length; i++) {
       const p = posters[i];
       if (veces[p.hash] >= 3) continue;
       const d = p.idx >= fin ? p.idx - fin : ini - p.idx;
       if (d < dPoster) { dPoster = d; item.poster = BASE_NKS + '/imagenes/' + p.hash; }
+      if (p.idx >= fin && d < dPos) { dPos = d; posterPos = BASE_NKS + '/imagenes/' + p.hash; }
     }
+    if (posterPos) item.poster = posterPos;
     if (item.poster) conPoster++;
     items.push(item);
   }
@@ -9787,10 +9818,17 @@ function nksSonda(pag) {
   if (!pag) return 'sin página';
   const media = pag.media || [];
   const reqs = pag.requests || [];
+  /* v0.9.36: hasta 6 URLs SIN REPETIR — la sonda de la 0.9.35
+   * enseñaba 4 y las otras 16 peticiones del reproductor quedaban
+   * invisibles; el dedupe deja ver más ruido distinto. */
   const muestra = [];
+  const vistosS = {};
   const todos = media.concat(reqs);
-  for (let i = 0; i < todos.length && muestra.length < 4; i++) {
-    if (todos[i] && todos[i].url) muestra.push(String(todos[i].url).slice(0, 130));
+  for (let i = 0; i < todos.length && muestra.length < 6; i++) {
+    const u = todos[i] && todos[i].url ? String(todos[i].url).slice(0, 130) : '';
+    if (!u || vistosS[u]) continue;
+    vistosS[u] = true;
+    muestra.push(u);
   }
   return media.length + ' media, ' + reqs.length + ' req' + (muestra.length ? ' · ' + muestra.join(' · ') : ' vacío');
 }
@@ -9883,6 +9921,140 @@ async function nksCapturar(url) {
   };
 }
 
+/* v0.9.36 «LA VÍA DIRECTA»: la sonda de la 0.9.35 confesó que el
+ * reproductor llama a /api/play (sin query → POST) y NUNCA pide el
+ * m3u8: la URL del video viaja en la RESPUESTA, invisible para la
+ * captura, que solo ve peticiones. nksVideoEn pesca el video en un
+ * texto cualquiera (m3u8 absoluto, relativo o campos JSON de url). */
+function nksVideoEn(texto) {
+  const t = String(texto || '');
+  if (!t) return '';
+  let m = /https?:\/\/[^\s"'<>\\)]+\.m3u8[^\s"'<>\\)]*/i.exec(t);
+  if (m) return m[0];
+  m = /["']([^"']*\/(?:hls|video|stream|resource)\/[^"']*\.m3u8[^"']*)["']/i.exec(t);
+  if (m && m[1].indexOf('/') === 0) return BASE_NKS + m[1];
+  let j = null;
+  try { j = JSON.parse(t); } catch (eJ) {}
+  if (j && typeof j === 'object') {
+    const campos = ['url', 'src', 'video', 'stream', 'file', 'source', 'link', 'data'];
+    const cola = [j];
+    let pasos = 0;
+    while (cola.length && pasos < 80) {
+      pasos++;
+      const o = cola.shift();
+      if (!o || typeof o !== 'object') continue;
+      for (const k of Object.keys(o)) {
+        const v = o[k];
+        if (typeof v === 'string' && (campos.indexOf(k) >= 0 || /\.(?:m3u8|mpd|mp4|webm)(?:[?#]|$)/i.test(v))) {
+          if (/^https?:\/\//i.test(v)) return v;
+          if (v.indexOf('/') === 0) return BASE_NKS + v;
+        } else if (v && typeof v === 'object') {
+          cola.push(v);
+        }
+      }
+    }
+  }
+  return '';
+}
+
+/* El token csrf del reproductor: la escuela jkanime del dueño del
+ * sitio (meta name="csrf-token") y un genérico por si cambió la
+ * siembra. Solo se loguean los primeros 8 chars, nunca entero. */
+function nksTokenEn(html) {
+  const src = String(html || '');
+  const porAtributo = /<meta\b[^>]*name\s*=\s*["']csrf-token["'][^>]*content\s*=\s*["']([^"']+)["']/i.exec(src)
+    || /<meta\b[^>]*content\s*=\s*["']([^"']{16,})["'][^>]*name\s*=\s*["']csrf-token["']/i.exec(src);
+  if (porAtributo) return porAtributo[1];
+  const generico = /["']?_?token["']?\s*[:=]\s*["']([A-Za-z0-9_\-]{16,})["']/i.exec(src);
+  return generico ? generico[1] : '';
+}
+
+/* LA VÍA DIRECTA: fetch plano del HTML del reproductor (sin
+ * navegador), m3u8 incrustado o token csrf, y hasta TRES formas
+ * acotadas de llamar a /api/play; cada intento confiesa estado y
+ * cuerpo en el Registro para cerrar la forma exacta la próxima
+ * ronda si esta no pesca el video. */
+async function nksApiPlay(id, num) {
+  const confesiones = [];
+  let html = '';
+  try {
+    const r = await traerNksPaciente('/es/reproductor/' + id + '/' + num);
+    if (r.ok && r.text) html = r.text;
+    else confesiones.push('reproductor sin cuerpo (' + (r.status || 'sin estado') + ')');
+  } catch (e) {
+    confesiones.push('reproductor reventó (' + String((e && e.message) || e).slice(0, 60) + ')');
+  }
+  if (html) {
+    const directo = nksVideoEn(html);
+    if (directo) {
+      log('nks vía directa: video incrustado en el reproductor');
+      return { url: directo, como: 'incrustado' };
+    }
+    const token = nksTokenEn(html);
+    log('nks sonda reproductor: ' + html.length + ' chars · ' + (token ? 'token presente (' + token.slice(0, 8) + '…)' : 'sin token visible'));
+    const posApi = html.indexOf('api/play');
+    if (posApi >= 0) {
+      log('nks sonda html api/play: …' + html.slice(Math.max(0, posApi - 90), posApi + 110).replace(/\s+/g, ' ').slice(0, 200) + '…');
+    }
+    if (token) {
+      /* A) la escuela jkanime: form _token + X-CSRF-TOKEN */
+      const r = await traer(BASE_NKS + '/api/play', {
+        metodo: 'POST',
+        form: { _token: token },
+        headers: { 'X-CSRF-TOKEN': token, 'X-Requested-With': 'XMLHttpRequest', Referer: BASE_NKS + '/es/reproductor/' + id + '/' + num },
+        timeoutMs: 8000,
+        cuerpoSiempre: true
+      });
+      const cuerpo = String(r.text || '');
+      const video = nksVideoEn(cuerpo);
+      log('nks api [form _token]: ' + (r.status || 'sin estado') + ' · ' + cuerpo.slice(0, 160).replace(/\s+/g, ' '));
+      if (video) {
+        log('nks vía directa: video de /api/play [form _token]');
+        return { url: video, como: 'form _token' };
+      }
+      confesiones.push('form ' + (r.status || 0) + (cuerpo ? ' · ' + cuerpo.slice(0, 60).replace(/\s+/g, ' ') : ' vacío'));
+    }
+  }
+  /* B) POST JSON {anime, episodio} */
+  try {
+    const r = await traer(BASE_NKS + '/api/play', {
+      json: { anime: id, episodio: num },
+      headers: { 'X-Requested-With': 'XMLHttpRequest', Referer: BASE_NKS + '/es/reproductor/' + id + '/' + num },
+      timeoutMs: 8000,
+      cuerpoSiempre: true
+    });
+    const cuerpo = String(r.text || '');
+    const video = nksVideoEn(cuerpo);
+    log('nks api [json anime/episodio]: ' + (r.status || 'sin estado') + ' · ' + cuerpo.slice(0, 160).replace(/\s+/g, ' '));
+    if (video) {
+      log('nks vía directa: video de /api/play [json]');
+      return { url: video, como: 'json' };
+    }
+    confesiones.push('json ' + (r.status || 0) + (cuerpo ? ' · ' + cuerpo.slice(0, 60).replace(/\s+/g, ' ') : ' vacío'));
+  } catch (e) {
+    confesiones.push('json reventó (' + String((e && e.message) || e).slice(0, 60) + ')');
+  }
+  /* C) GET con parámetros (la más barata, la menos probable) */
+  try {
+    const r = await traer(BASE_NKS + '/api/play?anime=' + id + '&episodio=' + num, {
+      headers: { 'X-Requested-With': 'XMLHttpRequest', Referer: BASE_NKS + '/es/reproductor/' + id + '/' + num },
+      timeoutMs: 8000,
+      cuerpoSiempre: true
+    });
+    const cuerpo = String(r.text || '');
+    const video = nksVideoEn(cuerpo);
+    log('nks api [get ?anime&episodio]: ' + (r.status || 'sin estado') + ' · ' + cuerpo.slice(0, 160).replace(/\s+/g, ' '));
+    if (video) {
+      log('nks vía directa: video de /api/play [get]');
+      return { url: video, como: 'get' };
+    }
+    confesiones.push('get ' + (r.status || 0) + (cuerpo ? ' · ' + cuerpo.slice(0, 60).replace(/\s+/g, ' ') : ' vacío'));
+  } catch (e) {
+    confesiones.push('get reventó (' + String((e && e.message) || e).slice(0, 60) + ')');
+  }
+  return { url: '', confesiones: confesiones.join(' | ') };
+}
+
 registrarFuente({
   id: 'nks',
   etiqueta: 'NekoStream',
@@ -9896,7 +10068,7 @@ registrarFuente({
     meter(texto.split(/\s+/).slice(0, 2).join(' '));
     for (const intento of intentos) {
       try {
-        const r = await traerNks('/es/buscar?q=' + encodeURIComponent(intento));
+        const r = await traerNksPaciente('/es/buscar?q=' + encodeURIComponent(intento));
         if (!r.ok || !r.text) continue;
         const items = nksTarjetas(r.text);
         if (items.length) return items.slice(0, 25);
@@ -9927,7 +10099,7 @@ registrarFuente({
         try {
           const camino = nksCaminoDe(def.ref);
           if (!camino) return null;
-          const r = await traerNks(camino + '?page=1');
+          const r = await traerNksPaciente(camino + '?page=1');
           if (!r.ok || !r.text) return null;
           const items = nksTarjetas(r.text).slice(0, 20);
           if (!items.length) return null;
@@ -9951,7 +10123,7 @@ registrarFuente({
     const camino = nksCaminoDe(ref);
     if (!camino) return null;
     const pag = Math.max(1, parseInt(String(cursor || '1'), 10) || 1);
-    const r = await traerNks(camino + '?page=' + pag);
+    const r = await traerNksPaciente(camino + '?page=' + pag);
     if (!r.ok || !r.text) {
       /* v0.9.32: la página que se acabó cierra la hoja en silencio
        * (el «Ver más» del fondo no es un error); la primera caída es
@@ -10005,8 +10177,29 @@ registrarFuente({
 
   async resolver(id, n) {
     const num = n || 1;
+    /* v0.9.36 «LA VÍA DIRECTA»: primero la API de frente, sin
+     * navegador — si /api/play responde el video sale en segundos;
+     * la captura de 3 pasadas queda de respaldo si la API calle. */
+    let confDirecta = '';
+    try {
+      const directa = await nksApiPlay(id, num);
+      if (directa && directa.url) {
+        return {
+          url: directa.url,
+          label: 'NekoStream',
+          expiresInSeconds: 1800,
+          mime: mimeDe(directa.url),
+          headers: { Referer: BASE_NKS + '/', 'User-Agent': UA }
+        };
+      }
+      confDirecta = (directa && directa.confesiones) || '';
+      log('nks: vía directa sin video' + (confDirecta ? ' (' + confDirecta.slice(0, 200) + ')' : ''));
+    } catch (eD) {
+      confDirecta = 'reventó (' + String((eD && eD.message) || eD).slice(0, 80) + ')';
+      log('nks: vía directa reventó (' + String((eD && eD.message) || eD).slice(0, 120) + ')');
+    }
     if (!puedeCapturar()) {
-      throw kino.error('unavailable', 'NekoStream: sin navegador oculto', {
+      throw kino.error('unavailable', 'NekoStream: sin navegador oculto' + (confDirecta ? ' · directa: ' + confDirecta.slice(0, 120) : ''), {
         userMessage: 'NekoStream solo se puede ver con el navegador oculto de Kino activo.'
       });
     }
@@ -10020,7 +10213,8 @@ registrarFuente({
         headers: medio.headers
       };
     } catch (e) {
-      throw kino.error('unavailable', 'NekoStream: ' + String((e && e.message) || 'captura falló').slice(0, 300), {
+      const extra = confDirecta ? ' · directa: ' + confDirecta.slice(0, 150) : '';
+      throw kino.error('unavailable', 'NekoStream: ' + String((e && e.message) || 'captura falló').slice(0, 300) + extra, {
         userMessage: 'No se pudo traer el video de NekoStream. Inténtalo de nuevo en un momento.'
       });
     }
