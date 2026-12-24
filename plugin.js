@@ -1712,8 +1712,9 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.55';
+const VERSION = '0.9.56';
 // 0.9.55 «EL CANDADO VIVO»: la verificación vale ~24 h y se re-chequea con la bóveda de Kino (vault). Quien sale del grupo de Telegram queda fuera en máximo un día.
+// 0.9.56 «EL ESPAÑOL PRIMERO» + «EL CATÁLOGO COMPLETO»: NekoStream caza el español como su propio player (el mp4 sin pistas ES ya no sale a la carrera, espera a los demás proveedores y la despensa madura con una segunda pasada) y estrena todas las secciones del home del sitio: Los más esperados, Top películas de temporada/todos los tiempos, Top animes, últimos lanzamientos y los tops temáticos de 30 días.
 // 0.9.54 «EL INICIO SILENCIOSO»: sin verificar, el Inicio de Kino muestra una fila guía en vez del error «no cargó».
 // ── El candado de Telegram (capacidades «identity» y «vault», Kino 0.9.90+) ───────────────
 // AniJing solo funciona para quien está en el grupo de Kino en Telegram
@@ -10443,7 +10444,7 @@ const BASE_NKS = 'https://nekostream.win';
  * los géneros de una ficha son enlaces /es/catalogo/<slug> y hay que
  * escribir fuera las filas fijas para no confundirlas con géneros.
  * Los slugs de género del sitio son INGLESES (vistos en las fichas). */
-const NKS_FILAS_FIJAS = { semanal: 1, populares: 1, peliculas: 1, 'peliculas-global': 1 };
+const NKS_FILAS_FIJAS = { semanal: 1, populares: 1, peliculas: 1, 'peliculas-global': 1, esperados: 1, estrenos: 1, supernatural: 1, space: 1, vampire: 1, psicologico: 1 };
 const NKS_GENEROS = {
   accion: 'action',
   romance: 'romance',
@@ -10662,7 +10663,10 @@ function nksCaminoDe(ref) {
   const s = String(ref || '');
   if (s.indexOf('nks-cat:') === 0) {
     const slug = s.slice(8);
-    if (slug === 'semanal' || slug === 'populares' || slug === 'peliculas' || slug === 'peliculas-global') return '/es/catalogo/' + slug;
+    /* v0.9.56: las secciones del home del sitio, cada una con su
+     * slug vivo en /es/catalogo/<slug> (sondeadas una a una:
+     * esperados, estrenos y los tops temáticos de 30 días). */
+    if (slug === 'semanal' || slug === 'populares' || slug === 'peliculas' || slug === 'peliculas-global' || slug === 'esperados' || slug === 'estrenos' || slug === 'supernatural' || slug === 'space' || slug === 'vampire' || slug === 'psicologico') return '/es/catalogo/' + slug;
     return '';
   }
   if (s.indexOf('nks-gen:') === 0) {
@@ -11231,6 +11235,11 @@ async function nksApiPlay(id, num) {
    * del sitio. */
   let intentos = 0;
   let respaldo = null;
+  /* v0.9.56: el mp4 que abrió sin español espera su turno
+   * (garantizado) y la despensa ya consultada no se re-pregunta
+   * por cada proveedor (despensaYa). */
+  let garantizado = null;
+  let despensaYa = null;
   const candidatos = [];
   for (let i = 0; i < orden.length && intentos < 9; i++) {
     const proveedor = orden[i];
@@ -11291,19 +11300,44 @@ async function nksApiPlay(id, num) {
         if (await nksVideoSirve(url, tipo || '', proveedor, server)) {
           let subsMp4 = subsEs.slice(0, 2);
           let subTexto = null;
-          if (!subsMp4.length && !spanishHls) {
-            const despensa = await nksSubsLocales(vidId, vidEp);
-            subsMp4 = despensa.urls;
-            if (!subsMp4.length && despensa.ass.length) subTexto = await nksSubTexto(despensa.ass[0]);
+          if (!subsMp4.length) {
+            if (!despensaYa) despensaYa = await nksSubsLocales(vidId, vidEp);
+            subsMp4 = despensaYa.urls;
+            if (!subsMp4.length && despensaYa.ass.length) subTexto = await nksSubTexto(despensaYa.ass[0]);
           }
           subsMp4 = await nksSubsVerificadas(subsMp4);
           const todas = subsMp4.slice(0, 2);
           if (subTexto && todas.length < 2) todas.push(subTexto);
-          log('nks via directa: MP4 que SI abre [proveedor ' + proveedor + (server ? ', ' + server : '') + '] - una sola pieza al player' + (todas.length ? ' + ' + todas.length + ' pista(s) ES' : ''));
-          return { url: url, tipo: 'mp4', como: proveedor, subs: todas };
+          /* v0.9.56 «EL ESPAÑOL PRIMERO»: el player del sitio elige
+           * la fuente por su pista española (chooseStream:
+           * spanishHls o una pista es en data.subtitles) - el mp4
+           * que abre SIN español ya no sale a la carrera: queda de
+           * GARANTIZADO y el bucle SIGUE con los demás proveedores
+           * cazando el español (Black Clover S2 lo confesó: su
+           * español vive en un proveedor, la despensa estaba vacía
+           * y pendiente). Si un proveedor con español abre, GANA;
+           * si nadie lo trae, el mp4 garantizado sale al final con
+           * una última pasada por la despensa (la búsqueda abierta
+           * del 202 madura en segundos). */
+          if (todas.length) {
+            log('nks via directa: MP4 que SI abre [proveedor ' + proveedor + (server ? ', ' + server : '') + '] - una sola pieza al player + ' + todas.length + ' pista(s) ES');
+            return { url: url, tipo: 'mp4', como: proveedor, subs: todas };
+          }
+          if (!garantizado) {
+            garantizado = { url: url, como: proveedor, server: server };
+            log('nks via directa: MP4 que SI abre [proveedor ' + proveedor + (server ? ', ' + server : '') + '] pero SIN pista ES - queda GARANTIZADO, sigo cazando español en los demás proveedores');
+          }
         }
       } else if (!respaldo) {
         if (await nksVideoSirve(url, tipo || '', proveedor, server)) {
+          /* v0.9.56: un hls con español propio GANA al mp4
+           * garantizado sin español - es el chooseStream del
+           * sitio: la fuente se elige por su pista española. */
+          if (garantizado && (subsEs.length || spanishHls)) {
+            const subsHls = await nksSubsVerificadas(subsEs.slice(0, 2));
+            log('nks via directa: ' + (tipo || 'hls') + ' con SUBTITULOS EN ESPANOL [proveedor ' + proveedor + (server ? ', ' + server : '') + '] gana al mp4 sin español' + (subsHls.length ? ' + ' + subsHls.length + ' pista(s) ES' : ' (spanishHls, el español va adentro)'));
+            return { url: url, tipo: tipo || 'hls', como: proveedor, subs: subsHls };
+          }
           respaldo = { url: url, tipo: tipo || 'hls', como: proveedor, server: server, subsEs: subsEs, spanishHls: spanishHls };
           candidatos.push(respaldo);
           log('nks via directa: ' + (tipo || 'hls') + ' abre, queda de RESPALDO - sigo buscando mp4 [proveedor ' + proveedor + (server ? ', ' + server : '') + ']');
@@ -11321,6 +11355,24 @@ async function nksApiPlay(id, num) {
       }
       break;
     }
+  }
+  if (garantizado) {
+    /* v0.9.56: se agotó la caza del español - el mp4 garantizado
+     * sale con una ÚLTIMA pasada por la despensa: la búsqueda
+     * abierta ({pending:true}, el 202) madura del lado del sitio
+     * mientras el bucle hablaba con los demás proveedores. */
+    let subsFin = [];
+    let subTextoFin = null;
+    try {
+      const despensaFin = await nksSubsLocales(vidId, vidEp);
+      subsFin = despensaFin.urls;
+      if (!subsFin.length && despensaFin.ass.length && nksTextoSubsOk()) subTextoFin = await nksSubTexto(despensaFin.ass[0]);
+    } catch (eF) {}
+    subsFin = await nksSubsVerificadas(subsFin);
+    const todasFin = subsFin.slice(0, 2);
+    if (subTextoFin && todasFin.length < 2) todasFin.push(subTextoFin);
+    log('nks via directa: ningún proveedor confesó español - el MP4 garantizado [proveedor ' + garantizado.como + (garantizado.server ? ', ' + garantizado.server : '') + ']' + (todasFin.length ? ' + ' + todasFin.length + ' pista(s) ES de la despensa (segunda pasada)' : ' - sin pistas ES'));
+    return { url: garantizado.url, tipo: 'mp4', como: garantizado.como, subs: todasFin };
   }
   if (respaldo) {
     /* v0.9.41 «el relevo»: si el respaldo no trae espanol y un
@@ -11432,20 +11484,29 @@ registrarFuente({
   },
 
   async portada(solo) {
-    /* v0.9.43 «EL CATÁLOGO»: de 6 a 10 filas - el sitio no tiene
-     * un catálogo único (los slugs «todos»/«lista» dan 404), se
-     * arma por filas: las películas globales y tres géneros más
-     * (ciencia ficción, comedia, drama) para explorar más allá del
-     * semanal/populares. */
+    /* v0.9.56 «EL CATÁLOGO COMPLETO»: el home del sitio confesó
+     * TODAS sus secciones y cada una vive en /es/catalogo/<slug>:
+     * semanal, esperados, películas de temporada, películas de
+     * todos los tiempos, top animes, últimos lanzamientos y los
+     * tops temáticos de «más vistos en 30 días» (sobrenatural,
+     * espacio, ciencia ficción, vampiros, psicológico). 16 filas
+     * en la pantalla propia de NekoStream; el núcleo «Todas» sigue
+     * con su par de siempre (NUCLEO_TODAS). */
     let defs = [
       { id: 'nks-semanal', titulo: 'Top semanal · NekoStream', ref: 'nks-cat:semanal' },
-      { id: 'nks-populares', titulo: 'Populares · NekoStream', ref: 'nks-cat:populares' },
-      { id: 'nks-peliculas', titulo: 'Películas · NekoStream', ref: 'nks-cat:peliculas' },
-      { id: 'nks-peliculas-global', titulo: 'Películas (global) · NekoStream', ref: 'nks-cat:peliculas-global' },
+      { id: 'nks-populares', titulo: 'Top animes de todos los tiempos · NekoStream', ref: 'nks-cat:populares' },
+      { id: 'nks-peliculas', titulo: 'Top películas de esta temporada · NekoStream', ref: 'nks-cat:peliculas' },
+      { id: 'nks-peliculas-global', titulo: 'Top películas de todos los tiempos · NekoStream', ref: 'nks-cat:peliculas-global' },
+      { id: 'nks-esperados', titulo: 'Los más esperados · NekoStream', ref: 'nks-cat:esperados' },
+      { id: 'nks-estrenos', titulo: 'Últimos lanzamientos · NekoStream', ref: 'nks-cat:estrenos' },
+      { id: 'nks-sobrenatural', titulo: 'Top sobrenatural · NekoStream', ref: 'nks-cat:supernatural' },
+      { id: 'nks-espacio', titulo: 'Top espacio · NekoStream', ref: 'nks-cat:space' },
+      { id: 'nks-vampiros', titulo: 'Top vampiros · NekoStream', ref: 'nks-cat:vampire' },
+      { id: 'nks-psicologico', titulo: 'Top psicológico · NekoStream', ref: 'nks-cat:psicologico' },
       { id: 'nks-gen-accion', titulo: 'Acción · NekoStream', ref: 'nks-gen:accion' },
       { id: 'nks-gen-romance', titulo: 'Romance · NekoStream', ref: 'nks-gen:romance' },
       { id: 'nks-gen-fantasia', titulo: 'Fantasía · NekoStream', ref: 'nks-gen:fantasia' },
-      { id: 'nks-gen-ciencia-ficcion', titulo: 'Ciencia ficción · NekoStream', ref: 'nks-gen:ciencia-ficcion' },
+      { id: 'nks-gen-ciencia-ficcion', titulo: 'Top ciencia ficción · NekoStream', ref: 'nks-gen:ciencia-ficcion' },
       { id: 'nks-gen-comedia', titulo: 'Comedia · NekoStream', ref: 'nks-gen:comedia' },
       { id: 'nks-gen-drama', titulo: 'Drama · NekoStream', ref: 'nks-gen:drama' }
     ];
