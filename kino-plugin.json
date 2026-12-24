@@ -1,8 +1,8 @@
 {
   "id": "anijing",
   "name": "AniJing",
-  "version": "0.9.54",
-  "apiVersion": 20,
+  "version": "0.9.55",
+  "apiVersion": 28,
   "entry": "plugin.js",
   "description": "Anijing es tu espacio ideal para descubrir, explorar y disfrutar de tus animes favoritos. Accede a un amplio catálogo de contenido desde diferentes fuentes,",
   "author": "Susejing",
@@ -236,7 +236,11 @@
     "yip.su",
     "yourupload.com"
   ],
-  "devices": ["phone", "tv", "desktop"],
+  "devices": [
+    "phone",
+    "tv",
+    "desktop"
+  ],
   "streamHosts": "any",
   "browser": "pages",
   "capabilities": [
@@ -251,7 +255,8 @@
     "notifications",
     "catalog",
     "storageLarge",
-    "identity"
+    "identity",
+    "vault"
   ],
   "screen": {
     "label": "AniJing",
@@ -268,12 +273,25 @@
       "summary": "Abre páginas de servidores de video (Voe, MixDrop, Dood, MP4Upload, Filemoon y compañía) y entrega el video directo.",
       "calls": {
         "resolve": {
-          "in": { "url": "string", "referer": "string?" },
-          "out": { "streams": "ResolverStream[]", "error": "string?" }
+          "in": {
+            "url": "string",
+            "referer": "string?"
+          },
+          "out": {
+            "streams": "ResolverStream[]",
+            "error": "string?"
+          }
         }
       },
       "types": {
-        "ResolverStream": { "url": "string", "kind": "string?", "quality": "string?", "lang": "string?", "server": "string?", "referer": "string?" }
+        "ResolverStream": {
+          "url": "string",
+          "kind": "string?",
+          "quality": "string?",
+          "lang": "string?",
+          "server": "string?",
+          "referer": "string?"
+        }
       }
     }
   },
@@ -495,23 +513,44 @@
   ],
   "enhancements": {
     "23": {
-      "capabilities": ["playerSlot"],
+      "capabilities": [
+        "playerSlot"
+      ],
       "slot": {
-        "surfaces": ["tv", "phone"],
+        "surfaces": [
+          "tv",
+          "phone"
+        ],
         "elements": [
-          { "id": "ajmarca", "kind": "text", "mode": "overlay" },
-          { "id": "ajintro", "kind": "button", "mode": "overlay" }
+          {
+            "id": "ajmarca",
+            "kind": "text",
+            "mode": "overlay"
+          },
+          {
+            "id": "ajintro",
+            "kind": "button",
+            "mode": "overlay"
+          }
         ]
       }
     },
     "25": {},
     "34": {},
-    "35": { "capabilities": ["homeWidget"] },
-    "40": { "capabilities": ["trailer"] }
+    "35": {
+      "capabilities": [
+        "homeWidget"
+      ]
+    },
+    "40": {
+      "capabilities": [
+        "trailer"
+      ]
+    }
   },
   "signature": {
     "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
-    "value": "58385fdef6183d9a16d839d737debe7b3dae7c0f264b101da701aa98606ee57f494c24a4c554baa4cab490e993fc8f788b794da03c611e9459e7f123f0b71d09"
+    "value": "e6a24371ff103e3007dca5e09f33d3248e1cc614b45df369cffc3c2cd283207a458657e7c09a9bfab44e5385e18883b774da3ca4027c0279139c00cf16ebc703"
   },
   "jobs": [
     {

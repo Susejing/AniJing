@@ -1712,36 +1712,64 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.54';
+const VERSION = '0.9.55';
+// 0.9.55 «EL CANDADO VIVO»: la verificación vale ~24 h y se re-chequea con la bóveda de Kino (vault). Quien sale del grupo de Telegram queda fuera en máximo un día.
 // 0.9.54 «EL INICIO SILENCIOSO»: sin verificar, el Inicio de Kino muestra una fila guía en vez del error «no cargó».
-// ── El candado de Telegram (capacidad «identity», Kino 0.9.77+) ───────────────
+// ── El candado de Telegram (capacidades «identity» y «vault», Kino 0.9.90+) ───────────────
 // AniJing solo funciona para quien está en el grupo de Kino en Telegram
 // (t.me/Kinoapptv). Kino mismo lo exige al instalar o actualizar este plugin,
-// y aquí se verifica con kino.identity desde la pantalla propia: la
-// verificación es una vez por aparato y queda guardada en el almacen del
-// plugin; sin ella, el contenido (Inicio, búsqueda, fichas, reproducción)
-// queda cerrado con un mensaje que dice cómo activarlo.
+// y aquí se comprueba con la bóveda de Kino (kino.vault): la verificación
+// vale ~24 h, se re-chequea sola y quien sale del grupo queda fuera en
+// máximo un día; sin ella, el contenido queda cerrado con un mensaje que
+// dice cómo activarlo.
 var SJTG_GRUPO = 'https://t.me/Kinoapptv';
 var SJTG_KEY = 'sjTg:anijing:v1';
 var SJTG_NOMBRE = 'AniJing';
+var SJTG_TTL = 24 * 60 * 60 * 1000; // el candado vivo: la verificación vale ~1 día y se re-chequea con la bóveda
 function sjTgOk() {
-  try { var v = JSON.parse(kino.storage.get(SJTG_KEY) || 'null'); return !!(v && typeof v.id === 'string' && v.id); } catch (e) { return false; }
+  try {
+    var v = JSON.parse(kino.storage.get(SJTG_KEY) || 'null');
+    return !!(v && typeof v.id === 'string' && v.id && typeof v.at === 'number' && (Date.now() - v.at) < SJTG_TTL);
+  } catch (e) { return false; }
 }
 function sjTgGuardar(id) {
   try { kino.storage.set(SJTG_KEY, JSON.stringify({ at: Date.now(), id: String(id) })); } catch (e) { /* almacen lleno: se vuelve a verificar */ }
 }
+function sjTgVaultHay() {
+  return typeof kino.vault === 'object' && !!kino.vault && typeof kino.vault.get === 'function';
+}
 async function sjTgVerificar() {
+  // La verificación de verdad: la bóveda de Kino solo sirve el secreto a quien
+  // está en el grupo de Telegram (membresía viva; una copia sin grupo da not_member).
+  if (!sjTgVaultHay()) return { ok: false, razon: 'antigua' };
   try {
-    if (typeof kino.identity !== 'object' || !kino.identity || typeof kino.identity.telegram !== 'function') return { ok: false, razon: 'antigua' };
-    var quien = await kino.identity.telegram();
-    if (quien && typeof quien.id === 'string' && quien.id) { sjTgGuardar(quien.id); return { ok: true }; }
-    return { ok: false, razon: 'rara' };
+    await kino.vault.get();
+    sjTgGuardar('miembro');
+    return { ok: true };
   } catch (e) {
     var c = e && e.code ? String(e.code) : '';
+    if (c === 'not_found') { sjTgGuardar('sinsecreto'); return { ok: true }; } // el autor aún no registró el secreto: paso en tránsito
+    if (c === 'not_member') return { ok: false, razon: 'salio' };
     if (c === 'permission_denied') return { ok: false, razon: 'permiso' };
     if (c === 'not_available') return { ok: false, razon: 'vincular' };
-    if (c === 'rate_limited') return { ok: false, razon: 'calma' };
+    if (c === 'rate_limited' || c === 'unavailable') return { ok: false, razon: 'calma' };
     return { ok: false, razon: 'otro' };
+  }
+}
+async function sjTgVivo() {
+  // Para lo que Kino llama sin la persona (Inicio, puertas, widgets): si la
+  // verificación venció, prueba la bóveda (Kino sirve la copia validada de 24 h
+  // del aparato, que se renueva sola y se borra si la membresía viva falla).
+  if (sjTgOk()) return true;
+  if (!sjTgVaultHay()) return false;
+  try {
+    await kino.vault.get();
+    sjTgGuardar('miembro');
+    return true;
+  } catch (e) {
+    var c = e && e.code ? String(e.code) : '';
+    if (c === 'not_found') { sjTgGuardar('sinsecreto'); return true; }
+    return false;
   }
 }
 function sjTgPorton() {
@@ -1752,6 +1780,7 @@ function sjTgVista(razon) {
     antigua: ['Este Kino es muy viejo para verificar Telegram: actualiza Kino y vuelve a abrir ' + SJTG_NOMBRE + '.', 'This Kino is too old to verify Telegram: update Kino and reopen ' + SJTG_NOMBRE + '.'],
     vincular: ['Vincula tu Telegram en Kino para usar ' + SJTG_NOMBRE + ': se abre la hoja de Kino, el bot te invita al grupo y, al volver, toca «Verificar ahora».', 'Link your Telegram in Kino to use ' + SJTG_NOMBRE + ": Kino's sheet opens, the bot invites you to the group, then tap \"Verify now\"."],
     permiso: ['Activa «Dejar que sepa mi usuario de Telegram» en Ajustes ▸ ' + SJTG_NOMBRE + ' y toca «Verificar ahora».', 'Turn on "Let it know my Telegram user" in Settings ▸ ' + SJTG_NOMBRE + ' and tap "Verify now".'],
+    salio: ['Ya no estás en el grupo de Kino: vuelve a unirte en t.me/Kinoapptv y toca «Verificar ahora».', "You are no longer in Kino's group: join again at t.me/Kinoapptv and tap \"Verify now\"."],
     calma: ['Kino pide un momento de calma: espera un poco y vuelve a tocar «Verificar ahora».', 'Kino asks for a moment: wait a bit and tap "Verify now" again.'],
     otro: ['No se pudo verificar ahora: revisa tu internet y vuelve a tocar «Verificar ahora».', 'Could not verify now: check your internet and tap "Verify now" again.'],
     rara: ['Kino no entregó la identidad completa: vuelve a tocar «Verificar ahora».', 'Kino did not return a full identity: tap "Verify now" again.']
@@ -1771,7 +1800,7 @@ function sjTgVista(razon) {
       { type: 'Icon', key: 'sjTgIcono', name: 'send', color: 'primary' },
       { type: 'Text', key: 'sjTgTitulo', style: 'h3', text: 'Verificación de Telegram', textEn: 'Telegram verification' },
       { type: 'Text', key: 'sjTgMsj', style: 'p', text: t[0], textEn: t[1] },
-      { type: 'Text', key: 'sjTgNota', style: 'caption', color: 'muted', text: 'Es una sola vez en este aparato. El plugin usa la identidad de Kino para comprobar que estás en el grupo de Telegram de Kino (t.me/Kinoapptv).', textEn: "Just once on this device. The plugin uses Kino's identity to check that you are in Kino's Telegram group (t.me/Kinoapptv)." },
+      { type: 'Text', key: 'sjTgNota', style: 'caption', color: 'muted', text: 'El plugin comprueba con Kino, más o menos una vez al día, que sigues en el grupo de Telegram de Kino (t.me/Kinoapptv).', textEn: "The plugin checks with Kino, about once a day, that you are still in Kino's Telegram group (t.me/Kinoapptv)." },
       { type: 'Column', key: 'sjTgBotones', gap: 10, crossAxisAlignment: 'center', children: botones }
     ] }] }
   };
@@ -11603,7 +11632,7 @@ function partirRef(ref) {
 
 async function search(query) {
   const q = query && typeof query.q === 'string' ? query.q.trim() : '';
-  if (!sjTgOk()) throw sjTgPorton();
+  if (!await sjTgVivo()) throw sjTgPorton();
   if (!q && !(query && (query.originalTitle || (query.altTitles || []).length))) return [];
   const fuentes = Object.values(FUENTES);
   /* v0.9.17 «La despensa de búsqueda»: la misma query repetida en
@@ -11813,7 +11842,7 @@ function casaGuarda(filas, vida) {
  * home se cuelga del primero: UNA ronda, UN pintor, UN tope. */
 let casaEnVuelo = null;
 async function home() {
-  if (!sjTgOk()) {
+  if (!await sjTgVivo()) {
     return [{ id: 'sjtg', title: 'AniJing: verifica tu Telegram para ver su contenido (ábrela y toca «Verificar ahora»)', items: [] }];
   }
   if (casaEnVuelo) {
@@ -12000,7 +12029,7 @@ function pantallaSumaOla(fkey, fuenteId, filasOla, f) {
   } catch (eO2) {}
 }
 async function browse(ref, cursor) {
-  if (!sjTgOk()) return { items: [], next: null };
+  if (!await sjTgVivo()) return { items: [], next: null };
   for (const f of Object.values(FUENTES)) {
     const hoja = await f.hoja(ref, cursor);
     if (hoja) {
@@ -12014,7 +12043,7 @@ async function browse(ref, cursor) {
 }
 
 async function episodes(ref) {
-  if (!sjTgOk()) throw sjTgPorton();
+  if (!await sjTgVivo()) throw sjTgPorton();
   const p = partirRef(ref);
   if (!p || !FUENTES[p.fuente] || !p.partes[0]) {
     throw kino.error('not_found', 'ref desconocida', {
@@ -12060,7 +12089,7 @@ async function episodes(ref) {
 }
 
 async function details(ref) {
-  if (!sjTgOk()) return null;
+  if (!await sjTgVivo()) return null;
   const p = partirRef(ref);
   if (!p || !FUENTES[p.fuente] || !p.partes[0]) return null;
   try {
@@ -12075,7 +12104,7 @@ async function details(ref) {
 }
 
 async function resolve(ref, options) {
-  if (!sjTgOk()) throw sjTgPorton();
+  if (!await sjTgVivo()) throw sjTgPorton();
   RESOLVE_T0 = Date.now();
   CAP_OFF = false;
   const p = partirRef(ref);
@@ -13147,7 +13176,10 @@ function cuerpoExplorar(state) {
 async function screen(arg) {
   const a = arg || {};
   const state = a.state && typeof a.state === 'object' ? a.state : {};
-  if (!sjTgOk()) return sjTgVista(state.sjTgRazon);
+  if (!sjTgOk()) {
+    var sjTgR = await sjTgVerificar();
+    if (!sjTgR.ok) return sjTgVista(sjTgR.razon);
+  }
   const filas = Array.isArray(state.filas) ? state.filas : null;
   /* v0.6.97 «EL CARRUSEL DE LA VITRINA»: la vitrina se elige de la
    * lista (hasta 4) con el índice del estado; sin lista, el destacado
@@ -13759,7 +13791,7 @@ async function screenEvent(e) {
 }
 
 async function image(arg) {
-  if (!sjTgOk()) throw sjTgPorton();
+  if (!await sjTgVivo()) throw sjTgPorton();
   /* v0.6.16 «La imagen confesante»: Kino pide por este export los
    * bytes de los pósters de IvAnime (capability imageSource, la
    * apiVersion 13). El handle es la URL de la imagen, estable por
@@ -14346,7 +14378,7 @@ async function job(ctx) {
  * hosters que ya sabemos abrir (detectarTipo sobre la URL); el
  * multiserver propio no, porque necesita el navegador oculto. */
 async function proto_resolver_resolve(arg) {
-  if (!sjTgOk()) return { streams: [] };
+  if (!await sjTgVivo()) return { streams: [] };
   const url = arg && typeof arg.url === 'string' ? arg.url.trim() : '';
   if (!/^https?:\/\//i.test(url)) return { streams: [] };
   const tipo = detectarTipo('', url);
@@ -14398,7 +14430,7 @@ function trailerUrlValida(u) {
   return null;
 }
 async function trailer(ref) {
-  if (!sjTgOk()) return null;
+  if (!await sjTgVivo()) return null;
   const p = partirRef(ref);
   if (!p || !p.partes[0]) return null;
   const cache = trailerCache(ref);
@@ -14445,7 +14477,7 @@ async function trailer(ref) {
  * el teléfono. Kino lo llama como un job (20 s, nunca «No responde») y
  * el toque abre el título en AniJing como go.title con el MISMO ref. */
 async function widget() {
-  if (!sjTgOk()) return { title: SJTG_NOMBRE, items: [] };
+  if (!await sjTgVivo()) return { title: SJTG_NOMBRE, items: [] };
   const items = siguesPantalla().slice(0, 6).map(function (s) {
     const o = {
       title: String(s.title || '').slice(0, 60),
