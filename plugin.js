@@ -1712,9 +1712,12 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.59';
+const VERSION = '0.9.60';
 // 0.9.55 «EL CANDADO VIVO»: la verificación vale ~24 h y se re-chequea con la bóveda de Kino (vault). Quien sale del grupo de Telegram queda fuera en máximo un día.
 // 0.9.56 «EL ESPAÑOL PRIMERO» + «EL CATÁLOGO COMPLETO»: NekoStream caza el español como su propio player (el mp4 sin pistas ES ya no sale a la carrera, espera a los demás proveedores y la despensa madura con una segunda pasada) y estrena todas las secciones del home del sitio: Los más esperados, Top películas de temporada/todos los tiempos, Top animes, últimos lanzamientos y los tops temáticos de 30 días.
+// 0.9.60 «LA PROPINA»: botón «Donar» en el Inicio, bajo la vitrina,
+// como la casa de Kinora — abre el Ko-fi de Susejing y Kino pide
+// confirmación antes de salir al enlace.
 // 0.9.59 «HANABI»: Katanime ya reproduce. Sus servidores viajan
 // cifrados (AES-256-CBC con EVP_BytesToKey/MD5, contraseña «hanabi»,
 // el esquema de la lib CryptoAES de la extensión oficial): cada botón
@@ -13652,6 +13655,14 @@ async function screen(arg) {
     } else if (hero) {
       cuerpo.push(heroSlide(hero));
     }
+    /* v0.9.60 «LA PROPINA»: el botón Donar bajo la vitrina, como la
+     * casa de Kinora — el Ko-fi de Susejing; Kino pide confirmación
+     * antes de abrir el enlace externo. */
+    cuerpo.push({
+      type: 'Button', key: 'donarBtn', labelText: 'Donar', labelTextEn: 'Donate',
+      onPressed: { go: { url: { href: 'https://ko-fi.com/susejlegend', title: 'Apoyar a Susejing en Ko-fi' } } },
+      alignSelf: 'center'
+    });
     /* v0.7.0 «SIGUE POR AQUÍ»: el riel de lo anotado, arriba de las
      * secciones, con su chip del episodio donde quedó. La tarjeta
      * abre la SERIE (ref, kind, id, title: el pasaporte completo de
