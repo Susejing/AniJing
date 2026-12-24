@@ -1712,9 +1712,19 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.58';
+const VERSION = '0.9.59';
 // 0.9.55 «EL CANDADO VIVO»: la verificación vale ~24 h y se re-chequea con la bóveda de Kino (vault). Quien sale del grupo de Telegram queda fuera en máximo un día.
 // 0.9.56 «EL ESPAÑOL PRIMERO» + «EL CATÁLOGO COMPLETO»: NekoStream caza el español como su propio player (el mp4 sin pistas ES ya no sale a la carrera, espera a los demás proveedores y la despensa madura con una segunda pasada) y estrena todas las secciones del home del sitio: Los más esperados, Top películas de temporada/todos los tiempos, Top animes, últimos lanzamientos y los tops temáticos de 30 días.
+// 0.9.59 «HANABI»: Katanime ya reproduce. Sus servidores viajan
+// cifrados (AES-256-CBC con EVP_BytesToKey/MD5, contraseña «hanabi»,
+// el esquema de la lib CryptoAES de la extensión oficial): cada botón
+// data-player pide /reproductor?url=<token>, esa página trae {ct, s},
+// el plugin lo descifra con MD5+AES-256 propios y sale la URL real
+// del embed (VOE, FileMoon, Mp4Upload, Streamtape, StreamWish,
+// LuluStream, Doodstream, Hexupload; Mega y Mediafire se botan). La
+// hoja se vuelve honesta: si Katanime calla en la primera página se
+// confiesa «unavailable» en vez de fingir catálogo vacío, y las fichas
+// «Próximamente» lo dicen tal cual al pedir episodios.
 // 0.9.58 «KATANIME»: entra katanime.net y SALE AnimeAV1 completo.
 // Katanime: catálogo SSR con fichas (tipo, año, géneros, og:image),
 // búsqueda real en /buscar/, directorio paginado /animes?page=N,
@@ -2319,6 +2329,141 @@ function aesDescifrarHex(hex, claveTexto, ivTexto) {
 
 const UPN_CLAVE = 'kiemtienmua911ca';
 const UPN_IV = '1234567890oiuytr';
+
+/* v0.9.59 «HANABI»: katanime no declara las URLs de sus servidores
+ * en el capítulo: viajan CIFRADAS. Cada botón data-player pide
+ * /reproductor?url=<token>, esa página trae `var e = '<json>'` con
+ * {ct, s} y se descifra con el esquema CryptoJS/OpenSSL EVP_BytesToKey
+ * confirmado en la lib CryptoAES de la extensión oficial: AES-256-CBC
+ * con PKCS7, clave de 32 bytes e IV de 16 derivados de la contraseña
+ * «hanabi» y el salt (hex, primeros 8 bytes) con MD5 de una vuelta. */
+
+function md5Bytes(bytes) {
+  const S = [7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+             5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+             4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+             6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21];
+  const K = new Array(64);
+  for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296);
+  const msg = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const len = msg.length;
+  const padded = new Uint8Array((((len + 8) >> 6) + 1) * 64);
+  padded.set(msg);
+  padded[len] = 0x80;
+  padded[padded.length - 8] = (len << 3) & 0xff;
+  padded[padded.length - 7] = (len >> 5) & 0xff;
+  let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+  const M = new Uint32Array(16);
+  for (let off = 0; off < padded.length; off += 64) {
+    for (let i = 0; i < 16; i++) {
+      M[i] = padded[off + i * 4] | (padded[off + i * 4 + 1] << 8) | (padded[off + i * 4 + 2] << 16) | (padded[off + i * 4 + 3] << 24);
+    }
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+      else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+      else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+      F = (F + A + K[i] + M[g]) >>> 0;
+      A = D; D = C; C = B;
+      B = (B + ((F << S[i]) | (F >>> (32 - S[i])))) >>> 0;
+    }
+    a0 = (a0 + A) >>> 0; b0 = (b0 + B) >>> 0; c0 = (c0 + C) >>> 0; d0 = (d0 + D) >>> 0;
+  }
+  const out = [];
+  const cuarteto = [a0, b0, c0, d0];
+  for (let i = 0; i < 4; i++) for (let k = 0; k < 4; k++) out.push((cuarteto[i] >>> (k * 8)) & 0xff);
+  return out;
+}
+
+/* EVP_BytesToKey de OpenSSL (MD5, 1 iteración): D_i = MD5(D_{i-1} +
+ * contraseña + salt), hasta llenar clave+IV. */
+function evpBytesToKey(password, salt, total) {
+  const data = [];
+  let last = [];
+  while (data.length < total) {
+    last = md5Bytes(last.concat(password, salt));
+    for (let i = 0; i < last.length; i++) data.push(last[i]);
+  }
+  return data.slice(0, total);
+}
+
+/* AES-256: la expansión de la 0.9.58 era de 128 bits fija (176 bytes,
+ * 10 rondas); esta es la hermana mayor (240 bytes, 14 rondas), reusa
+ * las mismas tablas SBOX/M9/M11/M13/M14. */
+function aesExpandKey256(key) {
+  const w = new Uint8Array(240);
+  w.set(key);
+  let rcon = 1;
+  for (let i = 32; i < 240; i += 4) {
+    let t0 = w[i - 4], t1 = w[i - 3], t2 = w[i - 2], t3 = w[i - 1];
+    if (i % 32 === 0) {
+      const x = t0;
+      t0 = AES_SBOX[t1] ^ rcon;
+      t1 = AES_SBOX[t2];
+      t2 = AES_SBOX[t3];
+      t3 = AES_SBOX[x];
+      rcon = ((rcon << 1) ^ (rcon & 0x80 ? 0x11b : 0)) & 0xff;
+    } else if (i % 32 === 16) {
+      t0 = AES_SBOX[t0]; t1 = AES_SBOX[t1]; t2 = AES_SBOX[t2]; t3 = AES_SBOX[t3];
+    }
+    w[i] = w[i - 32] ^ t0;
+    w[i + 1] = w[i - 31] ^ t1;
+    w[i + 2] = w[i - 30] ^ t2;
+    w[i + 3] = w[i - 29] ^ t3;
+  }
+  return w;
+}
+
+function aesDecryptBlock256(w, input, out) {
+  const s = new Uint8Array(16);
+  const t = new Uint8Array(16);
+  for (let i = 0; i < 16; i++) s[i] = input[i] ^ w[224 + i];
+  for (let round = 13; round >= 0; round--) {
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) t[((c + r) % 4) * 4 + r] = s[c * 4 + r];
+    for (let i = 0; i < 16; i++) s[i] = AES_INV[t[i]] ^ w[round * 16 + i];
+    if (round > 0) {
+      for (let c = 0; c < 4; c++) {
+        const a0 = s[c * 4], a1 = s[c * 4 + 1], a2 = s[c * 4 + 2], a3 = s[c * 4 + 3];
+        s[c * 4] = AES_M14[a0] ^ AES_M11[a1] ^ AES_M13[a2] ^ AES_M9[a3];
+        s[c * 4 + 1] = AES_M9[a0] ^ AES_M14[a1] ^ AES_M11[a2] ^ AES_M13[a3];
+        s[c * 4 + 2] = AES_M13[a0] ^ AES_M9[a1] ^ AES_M14[a2] ^ AES_M11[a3];
+        s[c * 4 + 3] = AES_M11[a0] ^ AES_M13[a1] ^ AES_M9[a2] ^ AES_M14[a3];
+      }
+    }
+  }
+  out.set(s);
+}
+
+/* Descifra un {ct, s} de /reproductor: base64 → AES-256-CBC con la
+ * clave EVP de «hanabi». Devuelve '' si algo no calza. */
+function ktaDescifrar(ctB64, saltHex) {
+  const data = b64Bytes(ctB64);
+  if (!data.length || data.length % 16 !== 0) return '';
+  const sh = String(saltHex || '').replace(/[^0-9a-fA-F]/g, '');
+  const salt = [];
+  for (let i = 0; i + 1 < sh.length && salt.length < 8; i += 2) salt.push(parseInt(sh.substr(i, 2), 16));
+  const pw = [];
+  const frase = 'hanabi';
+  for (let i = 0; i < frase.length; i++) pw.push(frase.charCodeAt(i) & 0xff);
+  const ki = evpBytesToKey(pw, salt, 48);
+  const w = aesExpandKey256(new Uint8Array(ki.slice(0, 32)));
+  const iv = new Uint8Array(ki.slice(32, 48));
+  const out = new Uint8Array(data.length);
+  const block = new Uint8Array(16);
+  let prev = iv;
+  for (let off = 0; off + 16 <= data.length; off += 16) {
+    const sub = new Uint8Array(data.slice(off, off + 16));
+    aesDecryptBlock256(w, sub, block);
+    for (let i = 0; i < 16; i++) out[off + i] = block[i] ^ prev[i];
+    prev = sub;
+  }
+  const pad = out[out.length - 1];
+  const fin = pad >= 1 && pad <= 16 ? out.length - pad : out.length;
+  return utf8De(out.subarray(0, fin));
+}
+
 
 /* ---------- navegador oculto de Kino (respaldo para lo que carga por JS) ---------- */
 
@@ -3260,35 +3405,69 @@ function ktaEpisodiosDe(html, slug, publicados, esPelicula) {
   return episodios;
 }
 
-/* v0.9.58: cada /capitulo/ declara ~9 servidores (VOE, FileMoon,
- * Mp4Upload, Streamtape, LuluStream, Hexupload, Doodstream; Mega y
- * Mediafire son de descarga y detectarTipo los bota). Se cosecha de
- * los href de anclas, de los iframes (src y data-src) y de los
- * data-url/link/video/embed/server/provider ocultos; detectarTipo
- * decide el extractor y el dedupe es por URL. */
-function ktaServidores(html) {
+/* v0.9.59: el capítulo declara botones data-player (título en
+ * data-player-name; Mega y Mediafire son de descarga y se botan aquí
+ * mismo, como hace la extensión oficial). */
+function ktaBotones(html) {
+  const botones = [];
   const vistos = {};
-  const servers = [];
-  function agregar(url, nombre) {
-    if (!url || !/^https?:\/\//i.test(url)) return;
-    if (/katanime\.net|google|facebook|twitter|disqus|gravatar/i.test(url)) return;
-    const tipo = detectarTipo(nombre || '', url);
-    if (!tipo || tipo === 'generic' || tipo === 'multi') return;
-    if (vistos[url]) return;
-    vistos[url] = true;
-    servers.push({ nombre: nombre || TIPO_ETIQUETA[tipo] || tipo, tipo: tipo, url: url });
-  }
+  const reTag = /<[a-z][^>]*\bdata-player\s*=\s*(["'])([^"']*)\1[^>]*>/gi;
   let m;
-  const reA = /<a\b[^>]*href=["'](https?:\/\/[^"']+)["']/gi;
-  while ((m = reA.exec(html))) agregar(m[1], '');
-  const reI = /<iframe\b[^>]*\s(?:src|data-src)=["'](https?:\/\/[^"']+)["']/gi;
-  while ((m = reI.exec(html))) agregar(m[1], 'iframe');
-  const reD = /data-(?:url|link|video|embed|server|provider)=["'](https?:\/\/[^"']+)["']/gi;
-  while ((m = reD.exec(html))) agregar(m[1], 'data');
-  for (let i = 0; i < servers.length; i++) {
-    if (servers[i].tipo === 'hexload' && !/hexload/i.test(servers[i].url)) {
-      const t2 = detectarTipo('hexupload', servers[i].url);
-      if (t2 && t2 !== 'generic' && t2 !== 'multi') servers[i].tipo = t2;
+  while ((m = reTag.exec(html))) {
+    const token = m[2].trim();
+    if (!token || vistos[token]) continue;
+    const rN = /data-player-name\s*=\s*(["'])([^"']*)\1/i.exec(m[0]);
+    const nombre = rN ? rN[2].trim() : '';
+    if (/mega|mediafire/i.test(nombre)) continue;
+    vistos[token] = true;
+    botones.push({ nombre: nombre, token: token });
+  }
+  return botones;
+}
+
+/* v0.9.59 «HANABI»: cada botón pide /reproductor?url=<token>, que
+ * trae `var e = '<json>'` con {ct, s}; ktaDescifrar lo abre y sale
+ * la URL real del embed. Se abren en lotes de 6 en paralelo (~10
+ * botones por capítulo) y el que falla se descarta sin tumbar al
+ * resto; detectarTipo decide el extractor y el dedupe es por URL. */
+async function ktaServidores(html) {
+  const botones = ktaBotones(html);
+  const servers = [];
+  const vistos = {};
+  const lote = 6;
+  for (let i = 0; i < botones.length; i += lote) {
+    const grupo = botones.slice(i, i + lote);
+    const resu = await Promise.all(grupo.map(async function (b) {
+      try {
+        const r = await traerKta('/reproductor?url=' + b.token.replace(/[^A-Za-z0-9+\/=_-]/g, ''));
+        if (!r || !r.ok) return null;
+        const rE = /var\s+e\s*=\s*(["'])([\s\S]*?)\1\s*;/.exec(r.text);
+        if (!rE) return null;
+        let ct = '';
+        let s = '';
+        try {
+          const o = JSON.parse(rE[2]);
+          ct = o.ct || '';
+          s = o.s || '';
+        } catch (e2) {
+          const rCt = /["']?ct["']?\s*[:=]\s*\\?["']([A-Za-z0-9+\/=_-]{8,})/.exec(rE[2]);
+          const rS = /[,{}\s]["']?s["']?\s*[:=]\s*\\?["']([0-9a-fA-F]{4,32})/.exec(rE[2]);
+          if (rCt) ct = rCt[1];
+          if (rS) s = rS[1];
+        }
+        if (!ct) return null;
+        let url = ktaDescifrar(ct, s);
+        if (!url) return null;
+        url = url.replace(/\\\//g, '/').replace(/"/g, '').trim();
+        if (!/^https?:\/\//i.test(url)) return null;
+        const tipo = detectarTipo(b.nombre || '', url);
+        if (!tipo || tipo === 'generic' || tipo === 'multi') return null;
+        return { nombre: b.nombre || TIPO_ETIQUETA[tipo] || tipo, tipo: tipo, url: url };
+      } catch (e) { return null; }
+    }));
+    for (let k = 0; k < resu.length; k++) {
+      const sv = resu[k];
+      if (sv && !vistos[sv.url]) { vistos[sv.url] = true; servers.push(sv); }
     }
   }
   return servers;
@@ -3384,8 +3563,18 @@ registrarFuente({
       if (c) camino = c;
     }
     if (!camino) return null;
-    const r = await traerKta(camino);
-    const items = r && r.ok ? ktaTarjetas(r.text) : [];
+    let r = null;
+    try { r = await traerKta(camino); } catch (e) { r = null; }
+    if (!r || !r.ok) {
+      /* v0.9.59: si Katanime calla en la primera página se confiesa
+       * «unavailable» en vez de fingir un catálogo vacío; si calla
+       * más adentro, se cierra la paginación sin romper nada. */
+      if (pag > 1) return { items: [], next: null };
+      throw kino.error('unavailable', 'Katanime no respondió para ' + ref, {
+        userMessage: 'Katanime no respondió. Revisa tu conexión o inténtalo en un rato.'
+      });
+    }
+    const items = ktaTarjetas(r.text);
     if (!items.length) return { items: [], next: null };
     if (ref === 'kta-directorio') return { items: items, next: String(pag + 1) };
     return { items: items, next: null };
@@ -3404,6 +3593,7 @@ registrarFuente({
       });
     }
     const f = await ktaFicha(r.text, id);
+    const proximo = /pr[oó]ximamente/i.test(r.text);
     let episodios = ktaEpisodiosDe(r.text, id, f.publicados, f.esPelicula);
     if (!episodios.length) {
       /* Escuela Aniwatch: la ficha a veces solo trae el botón al
@@ -3412,6 +3602,14 @@ registrarFuente({
       if (rE && rE.ok) episodios = ktaEpisodiosDe(rE.text, id, f.publicados, f.esPelicula);
     }
     if (!episodios.length) {
+      /* v0.9.59: «Próximamente» en la ficha se dice tal cual: el
+       * anime existe pero aún no se estrena (Giant Ojousama y
+       * compañía). */
+      if (proximo) {
+        throw kino.error('not_found', 'Katanime marca «próximamente» a ' + id, {
+          userMessage: 'Este anime aún no se estrena en Katanime: la ficha dice «Próximamente».'
+        });
+      }
       throw kino.error('not_found', 'Katanime no tiene episodios de ' + id, {
         userMessage: 'No encontré episodios de este título en Katanime.'
       });
@@ -3425,10 +3623,10 @@ registrarFuente({
         userMessage: 'No pude abrir este episodio en Katanime. Vuelve a intentarlo.'
       });
     }
-    const servers = ktaServidores(r.text);
+    const servers = await ktaServidores(r.text);
     if (!servers.length) {
       throw kino.error('unavailable', 'Katanime no expuso servidores utilizables', {
-        userMessage: 'Katanime no declaró servidores utilizables para este episodio (quizá todos son de descarga o la página cambió). Prueba otro episodio u otra fuente.'
+        userMessage: 'Katanime no entregó reproductores utilizables para este episodio (puede que hayan cambiado la página o que todos fallen ahora). Prueba otro episodio u otra fuente.'
       });
     }
     const latino = /audio latino/i.test(r.text);
