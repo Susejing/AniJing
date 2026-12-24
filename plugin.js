@@ -1712,7 +1712,8 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.53';
+const VERSION = '0.9.54';
+// 0.9.54 «EL INICIO SILENCIOSO»: sin verificar, el Inicio de Kino muestra una fila guía en vez del error «no cargó».
 // ── El candado de Telegram (capacidad «identity», Kino 0.9.77+) ───────────────
 // AniJing solo funciona para quien está en el grupo de Kino en Telegram
 // (t.me/Kinoapptv). Kino mismo lo exige al instalar o actualizar este plugin,
@@ -11812,7 +11813,9 @@ function casaGuarda(filas, vida) {
  * home se cuelga del primero: UNA ronda, UN pintor, UN tope. */
 let casaEnVuelo = null;
 async function home() {
-  if (!sjTgOk()) throw sjTgPorton();
+  if (!sjTgOk()) {
+    return [{ id: 'sjtg', title: 'AniJing: verifica tu Telegram para ver su contenido (ábrela y toca «Verificar ahora»)', items: [] }];
+  }
   if (casaEnVuelo) {
     log('home: ya hay un home cocinando, me cuelgo de él');
     return casaEnVuelo;
@@ -11997,7 +12000,7 @@ function pantallaSumaOla(fkey, fuenteId, filasOla, f) {
   } catch (eO2) {}
 }
 async function browse(ref, cursor) {
-  if (!sjTgOk()) throw sjTgPorton();
+  if (!sjTgOk()) return { items: [], next: null };
   for (const f of Object.values(FUENTES)) {
     const hoja = await f.hoja(ref, cursor);
     if (hoja) {
