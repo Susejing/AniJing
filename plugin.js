@@ -155,8 +155,8 @@
 //     fuente» y el TextField ajq SE RETIRAN del cuerpo (los eventos
 //     siguen atendidos por compatibilidad).
 // (2) TABBAR DE MUNDOS ARRIBA (TabBar del contrato): Inicio | Anime |
-//     Donghua | Explorar. Anime = el catálogo completo de AnimeAV1
-//     ('av1-catalogo'), Donghua = la lista de MundoDonghua
+//     Donghua | Explorar. Anime = el catálogo completo de Katanime
+//     ('kta-directorio'), Donghua = la lista de MundoDonghua
 //     ('md-todas'), en titleGrid nativo paginado (onEndReached
 //     «mundoMas», SIN scroll alrededor: el patrón gridPage de
 //     TeleLatino — un titleGrid que pagina dentro de un scroll lo
@@ -1537,9 +1537,9 @@
  * 2 s): sin sleep, el viejo camino queda INTACTO (guardia del
  * contrato, escuela captureAll). apiVersion 20 intacta. */
 
-/* v0.6.97 «EL CARRUSEL DE LA VITRINA»: el destacado de AnimeAV1 en el
- * inicio propio YA NO ES UNO. heroesDeAv1(tope) arma hasta 4 vitrinas
- * distintas con UNA sola lectura del /__data.json (la despensa _datos
+/* v0.6.97 «EL CARRUSEL DE LA VITRINA»: el destacado de Katanime en el
+ * inicio propio YA NO ES UNO. heroesDeKta(tope) arma hasta 4 vitrinas
+ * distintas con UNA sola lectura del home de Katanime (ktaTarjetas
  * de la 0.6.31-escuela las conserva); el índice viaja en el estado
  * (heroIdx) y el heroCard gira con onSwipeLeft/onSwipeRight (agregado
  * de Kino 0.9.82: un Kino viejo los ignora y la vitrina queda como
@@ -1712,9 +1712,19 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.57';
+const VERSION = '0.9.58';
 // 0.9.55 «EL CANDADO VIVO»: la verificación vale ~24 h y se re-chequea con la bóveda de Kino (vault). Quien sale del grupo de Telegram queda fuera en máximo un día.
 // 0.9.56 «EL ESPAÑOL PRIMERO» + «EL CATÁLOGO COMPLETO»: NekoStream caza el español como su propio player (el mp4 sin pistas ES ya no sale a la carrera, espera a los demás proveedores y la despensa madura con una segunda pasada) y estrena todas las secciones del home del sitio: Los más esperados, Top películas de temporada/todos los tiempos, Top animes, últimos lanzamientos y los tops temáticos de 30 días.
+// 0.9.58 «KATANIME»: entra katanime.net y SALE AnimeAV1 completo.
+// Katanime: catálogo SSR con fichas (tipo, año, géneros, og:image),
+// búsqueda real en /buscar/, directorio paginado /animes?page=N,
+// 18 géneros verificados en vivo, emisión semanal, episodios por
+// enlaces o por contador, 7 servidores por capítulo (VOE, FileMoon,
+// Mp4Upload, Streamtape, LuluStream, Doodstream, Hexupload) abiertos
+// con probarServidores, etiqueta « · Latino» cuando el capítulo se
+// confiesa doblado, y vitrina rotativa con las tarjetas del home.
+// AnimeAV1 se retira con todo su ecosistema: __data.json, Zilla,
+// núcleo de filas, géneros, vitrina, ajuste de idioma y trailer.
 // 0.9.57 «LA TRADUCCIÓN DEL SITIO» + «EL SITIO ENTERO»: si nadie trae pista española, el SERVIDOR de nekostream traduce una pista inglesa (?translate=es, la misma puerta de su player); la despensa se pregunta caliente (antes del bucle), las pistas viajan con su idioma real (es-419/es-ES) y el catálogo completo: 6 secciones + 34 tops de género + el directorio A-Z de /es/animes.
 // 0.9.54 «EL INICIO SILENCIOSO»: sin verificar, el Inicio de Kino muestra una fila guía en vez del error «no cargó».
 // ── El candado de Telegram (capacidades «identity» y «vault», Kino 0.9.90+) ───────────────
@@ -1808,8 +1818,6 @@ function sjTgVista(razon) {
   };
 }
 
-const BASE_AV1 = 'https://animeav1.com';
-const CDN_AV1 = 'https://cdn.animeav1.com';
 const BASE_MC = 'https://monoschinos.st';
 const BASE_LAT = 'https://latanime.org';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -2086,12 +2094,6 @@ async function traer(url, opciones) {
   }
 }
 
-function noRespondio(status) {
-  throw kino.error('unavailable', 'AnimeAV1 no respondió (status ' + status + ')', {
-    userMessage: 'AnimeAV1 no respondió. Revisa tu conexión o inténtalo en un rato.'
-  });
-}
-
 /* v0.6.89 «La voz en el silencio»: traer() atrapa TODA excepción de
  * kino.fetch y devuelve {ok:false, text:''} — así una fuente muerta no
  * logueaba NADA (otv y dlf pasaron días sin una sola línea en el
@@ -2356,7 +2358,9 @@ function elegirMedia(lista) {
 }
 
 async function capturar(url, etiqueta, refBase, lenta) {
-  const ref = (refBase || BASE_AV1) + '/';
+  /* v0.9.58: el referer por defecto era el de AnimeAV1 (muerto hoy);
+   * el realista para un embed es el sitio que aloja el capítulo. */
+  const ref = (refBase || 'https://katanime.net') + '/';
   /* v0.9.52 «LA PACIENCIA DEL CAZADOR»: el log real de la 0.9.51
    * (16:35-16:41, cinco series) sentenció dos cosas: TODAS las puertas
    * ajax de eas están muertas en el sitio real (list, servers con el id
@@ -2646,7 +2650,7 @@ async function exUqload(u) {
 /* --- StreamTape: el enlace se arma con el baile de robotlink --- */
 
 async function exStreamtape(u) {
-  const pagina = await traer(u, { headers: { Referer: BASE_AV1 + '/' }, timeoutMs: 10000 });
+  const pagina = await traer(u, { headers: { Referer: origenDe(u) + '/', 'User-Agent': UA }, timeoutMs: 10000 });
   if (!pagina.ok) throw new Error('StreamTape HTTP ' + pagina.status);
   const html = pagina.text;
   const re = /getElementById\(\s*['"](?:robotlink|ideoolink|norobotlink)['"]\s*\)\.innerHTML\s*=\s*['"]([^'"]*)['"]\s*\+\s*\(\s*['"]([^'"]*)['"]\s*\)((?:\s*\.substring\(\s*\d+\s*\))*)/g;
@@ -3135,120 +3139,168 @@ async function probarServidores(servers, idx, refDe) {
   });
 }
 
-/* ---------- lector del __data.json de AnimeAV1 ---------- */
+/* ---------- lectores de Katanime (katanime.net) ---------- */
+const BASE_KTA = 'https://katanime.net';
 
-function leerDataJson(texto) {
-  let raiz;
-  try { raiz = JSON.parse(texto); } catch (e) { return null; }
-  const nodos = raiz && Array.isArray(raiz.nodes) ? raiz.nodes : [];
-  let plano = null;
-  for (const n of nodos) {
-    if (n && n.type === 'data' && Array.isArray(n.data) && n.data.length > 2) {
-      if (!plano || n.data.length > plano.length) plano = n.data;
+function ktaAbsoluta(u) {
+  if (!u) return '';
+  if (/^https?:\/\//i.test(u)) return u;
+  return BASE_KTA + (u[0] === '/' ? '' : '/') + u;
+}
+
+function ktaTituloDeSlug(slug) {
+  return slug.replace(/-/g, ' ').replace(/(^|\s)\S/g, function (c) { return c.toUpperCase(); });
+}
+
+/* v0.9.58: Katanime es SSR de verdad — cada página trae las tarjetas
+ * armadas en el HTML. La cosecha nace del ancla /anime/<slug>/ (el
+ * único elemento propio de cada tarjeta) y mira una ventana corta de
+ * 900 caracteres para no sangrar el título del vecino (escuela
+ * «LA COSECHA VECINA» de nks). Título: alt del img, respaldo
+ * h1-4/strong/b, respaldo slug humanizado. Póster: src o
+ * data-lazy-src/data-original del img más cercano. El año es
+ * cosmético: si la ventana trae el de otra tarjeta, no rompe nada. */
+function ktaTarjetas(html) {
+  const tarjetas = [];
+  const vistos = {};
+  const re = /<a\b[^>]*href=["'](?:https?:\/\/katanime\.net)?\/anime\/([a-z0-9][a-z0-9-]{0,199})\/?(?:["'][^>]*)?>/gi;
+  let m;
+  while ((m = re.exec(html))) {
+    const slug = m[1];
+    if (vistos[slug]) continue;
+    const chunk = html.slice(m.index, m.index + m[0].length + 900);
+    let titulo = '';
+    const rAlt = /<img\b[^>]*alt=["']([^"']{2,150})["']/i.exec(chunk);
+    if (rAlt && rAlt[1].trim()) titulo = limpio(rAlt[1]);
+    if (!titulo) {
+      const rH = /<(?:h[1-4]|strong|b)\b[^>]*>([^<>]{2,150})<\//i.exec(chunk);
+      if (rH && rH[1].trim()) titulo = limpio(rH[1]);
+    }
+    if (!titulo) titulo = ktaTituloDeSlug(slug);
+    let poster = '';
+    const rLazy = /<img\b[^>]*\sdata-(?:lazy-)?(?:src|original)=["']([^"']+)["']/i.exec(chunk);
+    const rImg = /<img\b[^>]*\ssrc=["']([^"']+)["']/i.exec(chunk);
+    if (rLazy) poster = rLazy[1];
+    else if (rImg) poster = rImg[1];
+    if (poster) poster = ktaAbsoluta(poster);
+    const rAnio = /\b((?:19|20)\d{2})\b/.exec(chunk);
+    const anio = rAnio ? parseInt(rAnio[1], 10) : 0;
+    vistos[slug] = true;
+    if (titulo || poster) tarjetas.push({ id: slug, ref: 'kta:' + slug, title: titulo, poster: poster, anio: anio });
+  }
+  return tarjetas;
+}
+
+async function traerKta(camino) {
+  return await traer(ktaAbsoluta(camino), { headers: { Referer: BASE_KTA + '/' }, timeoutMs: 10000 });
+}
+
+/* v0.9.58: la ficha /anime/<slug>/ trae h1, og:description (respaldo
+ * meta name=description), Tipo (Pelicula → kind movie), «Emisión
+ * <año>», géneros como enlaces /animes/<slug>/ y og:image de póster.
+ * El contador de episodios: «N/M Capítulos» o «Total N episodios». */
+async function ktaFicha(html, slug) {
+  let title = '';
+  const rH1 = /<h1\b[^>]*>([^<>]{1,200})<\/h1>/i.exec(html);
+  if (rH1) title = limpio(rH1[1]);
+  if (!title) title = ktaTituloDeSlug(slug);
+  let overview = '';
+  const rOg = /<meta\s+property=["']og:description["']\s+content=["']([^"']+)["']/i.exec(html) || /<meta\s+name=["']description["']\s+content=["']([^"']+)["']/i.exec(html);
+  if (rOg) overview = limpio(rOg[1]);
+  const esPelicula = /Tipo[\s\S]{0,60}?Pelicula/i.test(html);
+  let year = 0;
+  const rEmi = /[Ee]misi[oó]n[\s\S]{0,120}?((?:19|20)\d{2})/.exec(html);
+  if (rEmi) year = parseInt(rEmi[1], 10);
+  const generos = [];
+  const vistosG = {};
+  let mg;
+  const reG = /<a\b[^>]*href=["'](?:https?:\/\/katanime\.net)?\/animes\/([a-z0-9-]+)\/["'][^>]*>/gi;
+  while ((mg = reG.exec(html))) {
+    if (vistosG[mg[1]]) continue;
+    vistosG[mg[1]] = true;
+    generos.push(ktaTituloDeSlug(mg[1]));
+  }
+  let poster = '';
+  const rImg = /<meta\s+property=["']og:image["']\s+content=["']([^"']+)["']/i.exec(html);
+  if (rImg) poster = rImg[1];
+  const serie = { title: title, overview: overview, kind: esPelicula ? 'movie' : 'series', year: year || undefined, genres: generos.slice(0, 12), poster: poster };
+  let publicados = 0;
+  const rCont = /(\d{1,4})\s*\/\s*(?:\d{1,4}|\?)\s*Cap/i.exec(html);
+  if (rCont) publicados = parseInt(rCont[1], 10);
+  else {
+    const rTot = /Total\s+(\d{1,4})\s+episodios/i.exec(html);
+    if (rTot) publicados = parseInt(rTot[1], 10);
+  }
+  return { serie: serie, publicados: publicados, esPelicula: esPelicula };
+}
+
+/* v0.9.58: los episodios viven en /capitulo/<slug>-<n>/ y las fichas
+ * de series cortas traen sus enlaces; las largas a veces solo traen
+ * el contador, así que si la cosecha por enlaces da 0 y el contador
+ * confiesa N, se sintetiza 1..N (tope 500, honesto). Las películas
+ * estrenan un único capítulo «Película». */
+function ktaEpisodiosDe(html, slug, publicados, esPelicula) {
+  const s = String(slug || '').replace(/[^a-z0-9-]/gi, '');
+  const vistos = {};
+  const episodios = [];
+  const reE = new RegExp('<a\\b[^>]*href=["\'](?:https?:\\/\\/katanime\\.net)?\\/capitulo\\/' + s + '-(\\d{1,4})\\/["\'][^>]*>', 'gi');
+  let m;
+  while ((m = reE.exec(html))) {
+    const n = parseInt(m[1], 10);
+    if (!n || vistos[n]) continue;
+    vistos[n] = true;
+    episodios.push({ season: 1, number: n, ref: 'kta:' + s + ':' + n, title: 'Episodio ' + n });
+  }
+  episodios.sort(function (a, b) { return a.number - b.number; });
+  if (!episodios.length) {
+    if (esPelicula) return [{ season: 1, number: 1, ref: 'kta:' + s + ':1', title: 'Película' }];
+    const tope = Math.min(publicados || 0, 500);
+    for (let n = 1; n <= tope; n++) episodios.push({ season: 1, number: n, ref: 'kta:' + s + ':' + n, title: 'Episodio ' + n });
+  }
+  return episodios;
+}
+
+/* v0.9.58: cada /capitulo/ declara ~9 servidores (VOE, FileMoon,
+ * Mp4Upload, Streamtape, LuluStream, Hexupload, Doodstream; Mega y
+ * Mediafire son de descarga y detectarTipo los bota). Se cosecha de
+ * los href de anclas, de los iframes (src y data-src) y de los
+ * data-url/link/video/embed/server/provider ocultos; detectarTipo
+ * decide el extractor y el dedupe es por URL. */
+function ktaServidores(html) {
+  const vistos = {};
+  const servers = [];
+  function agregar(url, nombre) {
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    if (/katanime\.net|google|facebook|twitter|disqus|gravatar/i.test(url)) return;
+    const tipo = detectarTipo(nombre || '', url);
+    if (!tipo || tipo === 'generic' || tipo === 'multi') return;
+    if (vistos[url]) return;
+    vistos[url] = true;
+    servers.push({ nombre: nombre || TIPO_ETIQUETA[tipo] || tipo, tipo: tipo, url: url });
+  }
+  let m;
+  const reA = /<a\b[^>]*href=["'](https?:\/\/[^"']+)["']/gi;
+  while ((m = reA.exec(html))) agregar(m[1], '');
+  const reI = /<iframe\b[^>]*\s(?:src|data-src)=["'](https?:\/\/[^"']+)["']/gi;
+  while ((m = reI.exec(html))) agregar(m[1], 'iframe');
+  const reD = /data-(?:url|link|video|embed|server|provider)=["'](https?:\/\/[^"']+)["']/gi;
+  while ((m = reD.exec(html))) agregar(m[1], 'data');
+  for (let i = 0; i < servers.length; i++) {
+    if (servers[i].tipo === 'hexload' && !/hexload/i.test(servers[i].url)) {
+      const t2 = detectarTipo('hexupload', servers[i].url);
+      if (t2 && t2 !== 'generic' && t2 !== 'multi') servers[i].tipo = t2;
     }
   }
-  if (!plano || !plano.length) return null;
-  function casilla(i) {
-    const v = plano[i];
-    if (v === undefined) return i;
-    if (Array.isArray(v) || (v && typeof v === 'object')) return profundo(v);
-    return v;
-  }
-  function profundo(v) {
-    if (typeof v === 'number') return casilla(v);
-    if (Array.isArray(v)) return v.map(profundo);
-    if (v && typeof v === 'object') {
-      const o = {};
-      for (const k of Object.keys(v)) o[k] = profundo(v[k]);
-      return o;
-    }
-    return v;
-  }
-  const primero = plano[0];
-  if (!(primero && typeof primero === 'object')) return null;
-  return profundo(primero);
+  return servers;
 }
 
-/* ---------- caché en memoria del runtime ---------- */
-
-const _datos = new Map();
-async function datosDe(camino) {
-  if (_datos.has(camino)) return _datos.get(camino);
-  const r = await traer(BASE_AV1 + camino);
-  if (!r.ok) return null;
-  const raiz = leerDataJson(r.text);
-  if (!raiz) return null;
-  if (_datos.size > 80) _datos.clear();
-  _datos.set(camino, raiz);
-  return raiz;
-}
-
-/* ---------- catálogo de AnimeAV1 ---------- */
-
-async function catalogoDatos(params, pagina) {
-  const partes = [];
-  const p = params || {};
-  if (p.busqueda) partes.push('search=' + encodeURIComponent(p.busqueda));
-  if (p.orden) partes.push('order=' + encodeURIComponent(p.orden));
-  if (p.categoria) partes.push('category=' + encodeURIComponent(p.categoria));
-  if (p.genero) partes.push('genre=' + encodeURIComponent(p.genero));
-  const num = Math.max(1, parseInt(String(pagina || '1'), 10) || 1);
-  if (num > 1) partes.push('page=' + num);
-  const camino = '/catalogo/__data.json' + (partes.length ? '?' + partes.join('&') : '');
-  const r = await traer(BASE_AV1 + camino);
-  if (!r.ok) {
-    log('catálogo: AnimeAV1 respondió ' + r.status);
-    noRespondio(r.status);
-  }
-  const raiz = leerDataJson(r.text);
-  if (!raiz || !Array.isArray(raiz.results)) {
-    log('catálogo: datos ilegibles');
-    noRespondio(0);
-  }
-  return raiz;
-}
-
-function cover(id) {
-  return CDN_AV1 + '/covers/' + id + '.jpg';
-}
-
-function backdropDe(id) {
-  return CDN_AV1 + '/backdrops/' + id + '.jpg';
-}
-
-function captura(id, n) {
-  return CDN_AV1 + '/screenshots/' + id + '/' + n + '.jpg';
-}
-
-function itemDeCatalogo(res) {
-  const slug = String(res && res.slug ? res.slug : '').trim();
-  if (!slug || !(res && res.id != null)) return null;
-  const cat = res.category && typeof res.category === 'object' ? res.category : null;
-  const item = {
-    id: slug,
-    ref: 'av1:' + slug,
-    title: limpio(res.title) || slugATitulo(slug),
-    kind: cat && cat.malId === 'Movie' ? 'movie' : 'series',
-    poster: cover(res.id),
-    backdrop: backdropDe(res.id)
-  };
-  const sinopsis = limpio(res.synopsis);
-  if (sinopsis) item.overview = sinopsis.slice(0, 250);
-  const anho = String(res.startDate || '').slice(0, 4);
-  if (/^\d{4}$/.test(anho)) item.year = anho;
-  return item;
-}
-
-function itemsDeCatalogo(raiz) {
-  const items = [];
-  const vistos = new Set();
-  for (const res of raiz.results) {
-    const item = itemDeCatalogo(res);
-    if (!item || vistos.has(item.ref)) continue;
-    vistos.add(item.ref);
-    items.push(item);
-  }
-  return items;
+function ktaCaminoDe(ref) {
+  if (ref === 'kta-ultimos') return '/';
+  if (ref === 'kta-emision') return '/emision/';
+  if (ref === 'kta-directorio') return '/animes';
+  const mg = /^kta-gen:([a-z0-9-]+)$/.exec(ref);
+  if (mg) return '/animes/' + mg[1] + '/';
+  return '';
 }
 
 /* ---------- registro de fuentes ---------- */
@@ -3256,273 +3308,136 @@ function itemsDeCatalogo(raiz) {
 const FUENTES = {};
 function registrarFuente(f) { FUENTES[f.id] = f; }
 
-/* ---------- fuente: AnimeAV1 ---------- */
-
-function idiomasPreferidos() {
-  const c = String(configDe('idioma') || 'auto');
-  if (c === 'sub') return ['SUB'];
-  if (c === 'dub') return ['DUB'];
-  if (c === 'dub-sub') return ['DUB', 'SUB'];
-  return ['SUB', 'DUB'];
-}
-
+/* ---------- fuente: Katanime ---------- */
+/* v0.9.58 «KATANIME ENTRA»: katanime.net — SSR limpio (robots.txt
+ * abierto, sitemaps de episodios por mes), sin API JSON (wp-json
+ * 404) pero con TODO en el HTML: fichas /anime/<slug>/, episodios
+ * /capitulo/<slug>-<n>/ (enumerables), búsqueda /buscar/?q= real,
+ * géneros server-side /animes/<slug>/ (patrón plural, 18 verificados
+ * en vivo el 24 dic 2026), directorio /animes?page=N paginado y
+ * /emision/ el calendario semanal. Sub español en simulcast y AUDIO
+ * LATINO en los clásicos doblados (InuYasha, DBZ, Pokemon): se
+ * detecta con /audio latino/i en la página del capítulo y viaja en
+ * la etiqueta del servidor. Los subtítulos son hardsub (no hay
+ * pistas aparte), así que no hay menú de idiomas: honesto. */
 registrarFuente({
-  id: 'av1',
-  etiqueta: 'AnimeAV1',
-
-  async buscar(q, query) {
-    const intentos = [];
-    const meter = (s) => { const t = String(s || '').trim(); if (t && intentos.indexOf(t) === -1) intentos.push(t); };
-    meter(q);
-    if (query) {
-      meter(query.originalTitle);
-      for (const alt of (query.altTitles || []).slice(0, 5)) meter(alt);
-    }
-    for (const intento of intentos) {
-      const raiz = await catalogoDatos({ busqueda: intento }, 1);
-      let items = itemsDeCatalogo(raiz);
-      if (!items.length) continue;
-      if (query && (query.type === 'movie' || query.type === 'series')) {
-        items = items.slice().sort((a, b) => (a.kind === query.type ? 0 : 1) - (b.kind === query.type ? 0 : 1));
-      }
-      return items.slice(0, 20);
-    }
-    return [];
+  id: 'kta',
+  etiqueta: 'Katanime',
+  async buscar(q) {
+    const r = await traerKta('/buscar/?q=' + encodeURIComponent(q || ''));
+    const html = r && r.ok ? r.text : '';
+    if (!html) return [];
+    return ktaTarjetas(html).slice(0, 30);
   },
-
   async portada(solo) {
-    let defs = [
-      { id: 'av1-row-eps', titulo: 'Últimos episodios', ref: 'av1-ultimos-eps', episodios: true },
-      { id: 'av1-latest', titulo: 'Últimos agregados', ref: 'av1-latest', params: { orden: 'latest_added' } },
-      { id: 'av1-populares', titulo: 'Populares', ref: 'av1-populares', params: { orden: 'popular' } },
-      { id: 'av1-score', titulo: 'Mejor puntuados', ref: 'av1-score', params: { orden: 'score' } },
-      /* v0.6.39 «El inventario»: la fila estaba huérfana — el hoja la
-       * sabía paginar (paramsDeFila la reconoce) pero la portada nunca
-       * la ofrecía. El catálogo completo: 50 páginas × 20 (sonda v94). */
-      { id: 'av1-catalogo', titulo: 'Catálogo completo · AnimeAV1', ref: 'av1-catalogo' },
-      { id: 'av1-peliculas', titulo: 'Películas', ref: 'av1-peliculas', params: { categoria: 'pelicula' } },
-      { id: 'av1-gen-accion', titulo: 'Acción', ref: 'av1-gen:accion', params: { genero: 'accion' } },
-      { id: 'av1-gen-fantasia', titulo: 'Fantasía', ref: 'av1-gen:fantasia', params: { genero: 'fantasia' } }
+    const defs = [
+      ['kta-ultimos', 'Últimos agregados · Katanime'],
+      ['kta-emision', 'En emisión esta semana · Katanime'],
+      ['kta-directorio', 'Catálogo completo · Katanime'],
+      ['kta-gen:accion', 'Acción · Katanime'],
+      ['kta-gen:aventura', 'Aventura · Katanime'],
+      ['kta-gen:ciencia-ficcion', 'Ciencia ficción · Katanime'],
+      ['kta-gen:comedia', 'Comedia · Katanime'],
+      ['kta-gen:demonios', 'Demonios · Katanime'],
+      ['kta-gen:drama', 'Drama · Katanime'],
+      ['kta-gen:ecchi', 'Ecchi · Katanime'],
+      ['kta-gen:escolar', 'Escolar · Katanime'],
+      ['kta-gen:fantasia', 'Fantasía · Katanime'],
+      ['kta-gen:gore', 'Gore · Katanime'],
+      ['kta-gen:historico', 'Histórico · Katanime'],
+      ['kta-gen:horror', 'Horror · Katanime'],
+      ['kta-gen:isekai', 'Isekai · Katanime'],
+      ['kta-gen:mecha', 'Mecha · Katanime'],
+      ['kta-gen:misterio', 'Misterio · Katanime'],
+      ['kta-gen:romance', 'Romance · Katanime'],
+      ['kta-gen:seinen', 'Seinen · Katanime'],
+      ['kta-gen:shonen', 'Shonen · Katanime']
     ];
-    /* v0.6.26: en «Todas» (y el home de Kino) solo se consulta el
-     * núcleo — Kino limita las peticiones por llamada (60) y la
-     * fan-out completa de las diez fuentes lo reventaba (la 0.6.25
-     * murió así en el teléfono). */
-    if (solo === true) {
-      const nucleo = NUCLEO_TODAS.av1;
-      if (nucleo) defs = defs.filter(function (d) { return nucleo.indexOf(d.id) >= 0; });
-    }
+    const visibles = solo === true
+      ? defs.filter(function (d) { return (NUCLEO_TODAS.kta || []).indexOf(d[0]) >= 0; })
+      : defs;
     const filas = [];
-    for (let i = 0; i < defs.length; i += FILAS_EN_PARALELO) {
-      const lote = defs.slice(i, i + FILAS_EN_PARALELO);
-      const hechas = await Promise.all(lote.map(async (def) => {
+    const lotes = 8;
+    for (let i = 0; i < visibles.length; i += lotes) {
+      const grupo = visibles.slice(i, i + lotes);
+      const hechas = await Promise.all(grupo.map(async function (d) {
         try {
-          if (def.episodios) return await filaEpisodios(def);
-          const raiz = await catalogoDatos(def.params, 1);
-          const items = itemsDeCatalogo(raiz).slice(0, 20);
+          const r = await traerKta(ktaCaminoDe(d[0]));
+          const items = r && r.ok ? ktaTarjetas(r.text) : [];
           if (!items.length) return null;
-          return { id: def.id, title: def.titulo, ref: def.ref, items: items };
+          return { id: d[0], title: d[1], ref: d[0], items: items.slice(0, 30) };
         } catch (e) {
-          log('fila «' + def.titulo + '» falló', (e && e.message) || String(e));
+          log('kta fila «' + d[1] + '» falló', (e && e.message) || String(e));
           return null;
         }
       }));
-      for (const fila of hechas) if (fila) filas.push(fila);
-    }
-    if (!filas.length) {
-      throw kino.error('unavailable', 'AnimeAV1 no armó ninguna fila', {
-        userMessage: 'AnimeAV1 no respondió. Revisa tu conexión o inténtalo en un rato.'
-      });
+      for (const f of hechas) if (f) filas.push(f);
     }
     return filas;
   },
-
   async hoja(ref, cursor) {
-    if (ref === 'av1-ultimos-eps') {
-      const items = await itemsUltimosEps();
-      if (!items.length) return { items: [], next: null };
-      return { items: items, next: null };
+    const pag = parseInt(String(cursor || '1'), 10) || 1;
+    let camino = null;
+    if (ref === 'kta-directorio') camino = '/animes?page=' + pag;
+    else {
+      const c = ktaCaminoDe(ref);
+      if (c) camino = c;
     }
-    const params = paramsDeFila(ref);
-    if (!params) return null;
-    const raiz = await catalogoDatos(params, cursor);
-    const items = itemsDeCatalogo(raiz);
-    let next = undefined;
-    const pag = raiz.pagination && typeof raiz.pagination === 'object' ? raiz.pagination : null;
-    if (pag && pag.currentPage < pag.totalPages) next = String(pag.currentPage + 1);
-    else if (!pag && items.length >= 20) next = String((Math.max(1, parseInt(String(cursor || '1'), 10) || 1)) + 1);
-    return { items: items, next: next };
+    if (!camino) return null;
+    const r = await traerKta(camino);
+    const items = r && r.ok ? ktaTarjetas(r.text) : [];
+    if (!items.length) return { items: [], next: null };
+    if (ref === 'kta-directorio') return { items: items, next: String(pag + 1) };
+    return { items: items, next: null };
   },
-
-  async detalle(slug) {
-    const raiz = await datosDe('/media/' + slug + '/__data.json');
-    const media = raiz && raiz.media && typeof raiz.media === 'object' ? raiz.media : null;
-    if (!media || !media.title) return null;
-    const out = { title: String(media.title) };
-    if (media.id != null) {
-      out.poster = cover(media.id);
-    }
-    if (media.synopsis) out.overview = limpio(media.synopsis).slice(0, 400);
-    if (media.startDate) out.year = String(media.startDate).slice(0, 4);
-    if (Array.isArray(media.genres)) {
-      const g = media.genres.map((x) => (x && x.name ? String(x.name) : '')).filter(Boolean);
-      if (g.length) out.genres = g.slice(0, 5);
-    }
-    if (typeof media.score === 'number' && media.score > 0 && media.score <= 10) {
-      out.rating = Math.round(media.score * 100) / 100;
-    }
-    if (typeof media.malId === 'number' && media.malId > 0) out.ids = { mal: media.malId };
-    return out;
+  async detalle(id) {
+    const r = await traerKta('/anime/' + id + '/');
+    if (!r || !r.ok) return null;
+    const f = await ktaFicha(r.text, id);
+    return f.serie;
   },
-
-  async episodios(slug) {
-    const raiz = await datosDe('/media/' + slug + '/__data.json');
-    const media = raiz && raiz.media && typeof raiz.media === 'object' ? raiz.media : null;
-    if (!media || !Array.isArray(media.episodes)) {
-      throw kino.error('not_found', 'AnimeAV1 no entregó la serie', {
-        userMessage: 'No se pudieron leer los episodios de esta serie en AnimeAV1'
+  async episodios(id) {
+    const r = await traerKta('/anime/' + id + '/');
+    if (!r || !r.ok) {
+      throw kino.error('unavailable', 'Katanime no entregó la ficha', {
+        userMessage: 'Katanime no respondió. Revisa tu conexión o inténtalo en un rato.'
       });
     }
-    const mediaId = media.id != null ? media.id : null;
-    const vistos = new Set();
-    const episodios = [];
-    for (const e of media.episodes) {
-      const n = e && typeof e.number === 'number' ? e.number : 0;
-      if (n < 1 || n > 99999 || vistos.has(n)) continue;
-      vistos.add(n);
-      let temporada = 1;
-      if (e && typeof e.season === 'number' && e.season >= 1 && e.season <= 999) temporada = e.season;
-      const ep = {
-        season: temporada,
-        number: n,
-        title: (e && e.title && limpio(e.title)) || 'Episodio ' + n,
-        ref: 'av1:' + slug + ':' + n
-      };
-      if (mediaId != null) ep.still = captura(mediaId, n);
-      if (e && e.synopsis) ep.overview = limpio(e.synopsis).slice(0, 250);
-      episodios.push(ep);
+    const f = await ktaFicha(r.text, id);
+    let episodios = ktaEpisodiosDe(r.text, id, f.publicados, f.esPelicula);
+    if (!episodios.length) {
+      /* Escuela Aniwatch: la ficha a veces solo trae el botón al
+       * episodio 1; la página del capítulo cosecha los demás. */
+      const rE = await traerKta('/capitulo/' + id + '-1/');
+      if (rE && rE.ok) episodios = ktaEpisodiosDe(rE.text, id, f.publicados, f.esPelicula);
     }
-    episodios.sort((a, b) => a.season - b.season || a.number - b.number);
-    const serie = { title: String(media.title || slugATitulo(slug)) };
-    if (mediaId != null) serie.poster = cover(mediaId);
-    if (media.synopsis) serie.overview = limpio(media.synopsis).slice(0, 400);
-    return { series: serie, episodes: episodios };
-  },
-
-  async resolver(slug, ep, idx) {
-
-    const n = ep || 1;
-    const raiz = await datosDe('/media/' + slug + '/' + n + '/__data.json');
-    if (!raiz) {
-      throw kino.error('not_found', 'AnimeAV1 no entregó los datos del episodio', {
-        userMessage: 'No se pudieron leer los datos de este episodio en AnimeAV1'
+    if (!episodios.length) {
+      throw kino.error('not_found', 'Katanime no tiene episodios de ' + id, {
+        userMessage: 'No encontré episodios de este título en Katanime.'
       });
     }
-    const grupos = raiz.embeds && typeof raiz.embeds === 'object' ? raiz.embeds : {};
-    const servers = [];
-    const vistosUrl = new Set();
-    const preferidos = idiomasPreferidos();
-    const estricto = preferidos.length === 1;
-    const claves = [];
-    for (const idioma of preferidos) {
-      if (grupos[idioma]) claves.push(idioma);
+    return { series: [f.serie], episodes: episodios };
+  },
+  async resolver(id, n, idx) {
+    const r = await traerKta('/capitulo/' + id + '-' + n + '/');
+    if (!r || !r.ok) {
+      throw kino.error('not_found', 'Katanime no entregó el capítulo', {
+        userMessage: 'No pude abrir este episodio en Katanime. Vuelve a intentarlo.'
+      });
     }
-    if (!estricto) {
-      for (const idioma of Object.keys(grupos)) {
-        if (preferidos.indexOf(idioma) === -1) claves.push(idioma);
-      }
-    }
-    for (const idioma of claves) {
-      const lista = grupos[idioma];
-      if (!Array.isArray(lista)) continue;
-      for (const e of lista) {
-        if (!e || typeof e.url !== 'string' || e.url.indexOf('http') !== 0) continue;
-        if (vistosUrl.has(e.url)) continue;
-        vistosUrl.add(e.url);
-        const nombre = String(e.server || 'Servidor');
-        const z = /https?:\/\/player\.zilla-networks\.com\/play\/([A-Za-z0-9_-]+)/.exec(e.url);
-        let directo = null;
-        let tipo = null;
-        if (z) {
-          tipo = 'zilla';
-          directo = { url: 'https://player.zilla-networks.com/m3u8/' + z[1], mime: MIME_HLS, headers: { Referer: BASE_AV1 + '/' } };
-        } else if (/\.m3u8(\?|$)/i.test(e.url)) {
-          tipo = 'directo';
-          directo = { url: e.url, mime: MIME_HLS, headers: { Referer: BASE_AV1 + '/' } };
-        } else if (/\.mp4(\?|$)/i.test(e.url)) {
-          tipo = 'directo';
-          directo = { url: e.url, mime: 'video/mp4' };
-        } else {
-          tipo = detectarTipo(nombre, e.url);
-        }
-        if (!tipo) continue;
-        servers.push({ nombre: nombre, url: e.url, tipo: tipo, directo: directo, sufijo: ' (' + idioma + ')' });
-      }
-    }
+    const servers = ktaServidores(r.text);
     if (!servers.length) {
-      throw kino.error('not_found', 'AnimeAV1: sin reproductores', {
-        userMessage: 'Este episodio no tiene reproductores en AnimeAV1.'
+      throw kino.error('unavailable', 'Katanime no expuso servidores utilizables', {
+        userMessage: 'Katanime no declaró servidores utilizables para este episodio (quizá todos son de descarga o la página cambió). Prueba otro episodio u otra fuente.'
       });
     }
-    return await probarServidores(servers, idx, function (i) {
-      return 'av1:' + slug + ':' + n + ':' + i;
-    });
+    const latino = /audio latino/i.test(r.text);
+    const refDe = function (j) { return 'kta:' + id + ':' + n + ':' + j; };
+    const out = await probarServidores(servers, idx, refDe);
+    if (out && latino && out.label) out.label += ' · Latino';
+    return out;
   }
 });
-
-/* ---------- filas del home de AnimeAV1 ---------- */
-
-async function itemsUltimosEps() {
-  const datos = await datosDe('/__data.json');
-  const lista = datos && Array.isArray(datos.latestEpisodes) ? datos.latestEpisodes : [];
-  const items = [];
-  const vistos = new Set();
-  for (const e of lista) {
-    const m = e && e.media;
-    if (!m || m.id == null || !m.slug || !m.title) continue;
-    if (vistos.has(m.slug)) continue;
-    vistos.add(m.slug);
-    const cat = m.category && typeof m.category === 'object' ? m.category : null;
-    const item = {
-      id: m.slug,
-      ref: 'av1:' + m.slug,
-      title: limpio(m.title),
-      kind: cat && cat.malId === 'Movie' ? 'movie' : 'series',
-      poster: cover(m.id)
-    };
-    if (typeof e.number === 'number' && e.number >= 1) {
-      item.badges = ['EP ' + e.number];
-      item.backdrop = captura(m.id, e.number);
-    } else {
-      item.backdrop = backdropDe(m.id);
-    }
-    if (m.synopsis) item.overview = limpio(m.synopsis).slice(0, 250);
-    const anho = String(m.startDate || '').slice(0, 4);
-    if (/^\d{4}$/.test(anho)) item.year = anho;
-    if (m.mature === true) item.adult = true;
-    items.push(item);
-  }
-  return items;
-}
-
-async function filaEpisodios(def) {
-  const items = await itemsUltimosEps();
-  if (!items.length) return null;
-  const fila = { id: def.id, title: def.titulo, items: items.slice(0, 20) };
-  if (def.ref) fila.ref = def.ref;
-  return fila;
-}
-
-function paramsDeFila(ref) {
-  const r = String(ref || '');
-  if (r === 'av1-catalogo') return {};
-  if (r === 'av1-latest') return { orden: 'latest_added' };
-  if (r === 'av1-populares') return { orden: 'popular' };
-  if (r === 'av1-score') return { orden: 'score' };
-  if (r === 'av1-peliculas') return { categoria: 'pelicula' };
-  if (r.indexOf('av1-gen:') === 0) return { genero: r.slice(8) };
-  return null;
-}
 
 /* ---------- fuente: MonosChinos ---------- */
 
@@ -12165,7 +12080,7 @@ async function homeUnaVez() {
    * pregunta a las demás y su cosecha entra a la despensa por fuente
    * (casaSumaOla), así la próxima apertura nace más llena. Las campanas
    * y el honesto «ninguna fuente respondió» quedan igual. */
-  const PRIMERA_OLA = esTv() ? ['av1', 'mc', 'lat'] : ['av1', 'mc', 'lat', 'ayt', 'eas'];
+  const PRIMERA_OLA = esTv() ? ['kta', 'mc', 'lat'] : ['kta', 'mc', 'lat', 'ayt', 'eas'];
   const primera = todas.filter((f) => PRIMERA_OLA.indexOf(f.id) >= 0);
   const segunda = todas.filter((f) => PRIMERA_OLA.indexOf(f.id) < 0);
   const campana = campanaReloj(6000);
@@ -12421,7 +12336,7 @@ async function resolve(ref, options) {
 const CLAVE_FUENTE_PANTALLA = 'ajFuente';
 const FUENTES_PANTALLA = [
   { id: 'todas', nombre: 'Todas las fuentes' },
-  { id: 'av1', nombre: 'AnimeAV1' },
+  { id: 'kta', nombre: 'Katanime' },
   { id: 'mc', nombre: 'MonosChinos' },
   { id: 'lat', nombre: 'LataAnime' },
   { id: 'otv', nombre: 'OtakusTV' },
@@ -12470,51 +12385,29 @@ function compactarItem(it) {
   return o;
 }
 
-/* v0.6.97 «EL CARRUSEL DE LA VITRINA»: UNA lectura del /__data.json
- * arma hasta 4 destacados distintos (el despacho _datos la conserva);
- * heroesDeAv1 devuelve la lista y heroDeAv1 conserva su firma de
- * siempre (offset = la vitrina n-ésima del giro del día). */
-async function heroesDeAv1(tope) {
-  try {
-    const datos = await datosDe('/__data.json');
-    const feat = datos && Array.isArray(datos.featured) ? datos.featured : [];
-    if (!feat.length) return [];
-    const dia = Math.floor(Date.now() / 86400000);
-    const querr = Math.max(1, Math.min(4, tope || 4));
-    const salida = [];
-    for (let i = 0; i < feat.length && salida.length < querr; i++) {
-      const m = feat[(dia + i) % feat.length];
-      if (m && m.slug && m.title && m.id != null) {
-        /* v0.6.70 «La vitrina pulida»: el destacado se presenta como en
-         * una cartelera — año, nota con estrella y géneros encima de la
-         * sinopsis (heroCard no tiene campos propios para eso: viajan
-         * en el texto, separados con «·» y un guion largo). */
-        const vitrina = [];
-        const anho = m.startDate ? String(m.startDate).slice(0, 4) : '';
-        if (/^\d{4}$/.test(anho)) vitrina.push(anho);
-        if (typeof m.score === 'number' && m.score > 0 && m.score <= 10) vitrina.push((Math.round(m.score * 10) / 10) + ' ★');
-        if (Array.isArray(m.genres)) {
-          const generos = m.genres.map(function (g) { return g && typeof g === 'object' && g.name ? String(g.name) : (typeof g === 'string' ? g : ''); }).filter(Boolean).slice(0, 3);
-          if (generos.length) vitrina.push(generos.join(', '));
-        }
-        salida.push({
-          id: 'av1-' + m.slug,
-          ref: 'av1:' + m.slug,
-          title: limpio(m.title).slice(0, 120),
-          texto: (vitrina.length ? vitrina.join(' · ') + ' — ' : '') + (m.synopsis ? limpio(m.synopsis).slice(0, 200) : 'Anime destacado de hoy en AnimeAV1.'),
-          imagen: backdropDe(m.id)
-        });
-      }
-    }
-    return salida;
-  } catch (e) {
-    log('los destacados fallaron', (e && e.message) || String(e));
+/* v0.9.58 «LA VITRINA DE KATANIME»: los destacados del inicio propio
+ * se toman de las tarjetas del home de Katanime (SSR limpio, sin
+ * despensas ni carruseles client-side). Rotan por día (Date.now), así
+ * el heroCard de siempre tiene con qué girar. */
+async function heroesDeKta(tope) {
+  const r = await traerKta('/');
+  const items = r && r.ok ? ktaTarjetas(r.text) : [];
+  const conPoster = items.filter(function (t) { return t.poster; });
+  if (!conPoster.length) return [];
+  const dia = Math.floor(Date.now() / 86400000);
+  const heroes = [];
+  const usados = {};
+  for (let i = 0; heroes.length < Math.min(tope || 4, 4) && i < conPoster.length; i++) {
+    const t = conPoster[(dia * 7 + i) % conPoster.length];
+    if (!t || usados[t.id]) continue;
+    usados[t.id] = true;
+    heroes.push({ id: t.id, ref: t.ref, title: t.title, texto: (t.anio ? t.anio + ' — ' : '') + 'Anime destacado de hoy en Katanime.', imagen: t.poster });
   }
-  return [];
+  return heroes;
 }
 
-async function heroDeAv1(offset) {
-  const lista = await heroesDeAv1((offset | 0) + 1);
+async function heroDeKta(offset) {
+  const lista = await heroesDeKta((offset | 0) + 1);
   return lista[offset | 0] || null;
 }
 
@@ -12538,7 +12431,7 @@ function sinSufijoFuente(titulo, etiqueta) {
    opacos que cargan por JavaScript) se abren con la captura del navegador
    oculto; la honestidad manda: sin reproductor legible, mensaje claro. */
 const NUCLEO_TODAS = {
-  av1: ['av1-row-eps', 'av1-latest', 'av1-populares', 'av1-score'],
+  kta: ['kta-ultimos', 'kta-emision'],
   /* v0.6.24: MonosChinos y LataAnime ganan núcleo — con sus rieles
    * nuevos ya no caben todos en «Todas»; quedan el par esencial. */
   mc: ['mc-emision', 'mc-animes'],
@@ -12599,27 +12492,28 @@ function tituloContado(titulo, n) {
  * MISMO camino de «Ver más», la hoja de la fila de género). Solo
  * fuentes con catálogo real de género declaran chips: las demás no
  * dibujan la fila de chips (honesto, cero decoración muerta). Los
- * slugs son los que cada sitio confiesa; AnimeAV1 los confiesa en el
- * genresIdsMap de su propio /catalogo/__data.json (leído en vivo el
- * 25 nov 2026). */
+ * slugs son los que cada sitio confiesa: los 18 de Katanime se
+ * verificaron vivos en /animes/<slug>/ uno por uno (24 dic 2026). */
 const GENEROS_FUENTE = {
-  av1: [
+  kta: [
     { slug: 'accion', label: 'Acción' },
     { slug: 'aventura', label: 'Aventura' },
     { slug: 'ciencia-ficcion', label: 'Ciencia Ficción' },
     { slug: 'comedia', label: 'Comedia' },
-    { slug: 'deportes', label: 'Deportes' },
+    { slug: 'demonios', label: 'Demonios' },
     { slug: 'drama', label: 'Drama' },
+    { slug: 'ecchi', label: 'Ecchi' },
+    { slug: 'escolar', label: 'Escolar' },
     { slug: 'fantasia', label: 'Fantasía' },
+    { slug: 'gore', label: 'Gore' },
+    { slug: 'historico', label: 'Histórico' },
+    { slug: 'horror', label: 'Horror' },
     { slug: 'isekai', label: 'Isekai' },
     { slug: 'mecha', label: 'Mecha' },
     { slug: 'misterio', label: 'Misterio' },
-    { slug: 'psicologico', label: 'Psicológico' },
-    { slug: 'recuentos-de-la-vida', label: 'Recuentos de la Vida' },
     { slug: 'romance', label: 'Romance' },
     { slug: 'seinen', label: 'Seinen' },
-    { slug: 'sobrenatural', label: 'Sobrenatural' },
-    { slug: 'terror', label: 'Terror' }
+    { slug: 'shonen', label: 'Shonen' }
   ],
   lat: [
     { slug: 'accion', label: 'Acción' },
@@ -12655,7 +12549,7 @@ const GENEROS_FUENTE = {
 function generosDeFuente(fId) {
   const g = fId ? GENEROS_FUENTE[fId] : null;
   if (!Array.isArray(g) || !g.length) return [];
-  const refDe = fId === 'av1' ? (s) => 'av1-gen:' + s
+  const refDe = fId === 'kta' ? (s) => 'kta-gen:' + s
     : fId === 'lat' ? (s) => 'lat-genero-' + s
     : fId === 'az' ? (s) => 'az-genero-' + s
     : null;
@@ -12853,7 +12747,7 @@ async function cargarPantalla(fuente, saltarCache) {
        * remienda al vuelo para que el héroe exista SIEMPRE, venga de
        * donde venga la pantalla. */
       if (!Array.isArray(g.datos.heroes) || !g.datos.heroes.length) {
-        try { g.datos.heroes = await heroesDeAv1(4); }
+        try { g.datos.heroes = await heroesDeKta(4); }
         catch (eH) { g.datos.heroes = []; }
       }
       return g.datos;
@@ -12873,7 +12767,7 @@ async function cargarPantalla(fuente, saltarCache) {
      * ausentes (el botón las re-arma). SIN sleep: el viejo camino,
      * esperar a todas, INTACTO (sin ola 2 ni campana). */
     const fuentes = Object.values(FUENTES);
-    const PRIMERA_OLA_P = esTv() ? ['av1', 'mc', 'lat'] : ['av1', 'mc', 'lat', 'ayt', 'eas'];
+    const PRIMERA_OLA_P = esTv() ? ['kta', 'mc', 'lat'] : ['kta', 'mc', 'lat', 'ayt', 'eas'];
     const primera = fuentes.filter((f) => PRIMERA_OLA_P.indexOf(f.id) >= 0);
     const segunda = fuentes.filter((f) => PRIMERA_OLA_P.indexOf(f.id) < 0);
     const campana = campanaReloj(8000);
@@ -12965,13 +12859,13 @@ async function cargarPantalla(fuente, saltarCache) {
     }
   }
   /* v0.6.97 «EL CARRUSEL DE LA VITRINA»: hasta 4 destacados con UNA
-   * lectura (datosDe despensa); el primero queda de hero como siempre
+   * lectura del home de Katanime; el primero queda de hero como siempre
    * y la lista completa viaja en el estado para el carrusel. */
-  /* v0.9.46 «EL HÉROE SIEMPRE»: los destacados de AnimeAV1 se arman
+  /* v0.9.46 «EL HÉROE SIEMPRE»: los destacados de Katanime se arman
    * para TODA fuente (la 0.9.45 los encerraba en «Todas»/«av1» y la
    * vitrina de NekoStream nacía pelada). */
   let heroes = [];
-  try { heroes = await heroesDeAv1(4); }
+  try { heroes = await heroesDeKta(4); }
   catch (eH) { heroes = []; log('los destacados fallaron', (eH && eH.message) || String(eH)); }
   const hero = heroes[0] || null;
   /* v0.6.55: el tope sube — se arma con 16/12/8/6/4 tarjetas por riel
@@ -13331,7 +13225,7 @@ function filaTop10(state, filas) {
 }
 
 /* v0.9.46 «EL CARTEL DE VERDAD»: LOS MUNDOS DE LA TABBAR. Anime =
- * el catálogo completo de AnimeAV1 ('av1-catalogo'), Donghua = la
+ * el catálogo completo de Katanime ('kta-directorio'), Donghua = la
  * lista de MundoDonghua ('md-todas'); el grid nativo pagina con
  * onEndReached «mundoMas» y NO viaja dentro de un scroll (el
  * patrón gridPage de TeleLatino: un titleGrid que pagina dentro de
@@ -13340,7 +13234,7 @@ function filaTop10(state, filas) {
  * (solo id/ref/kind/title/poster/año): página de 40, tope de 120
  * en el estado por el presupuesto de 55 KB. */
 const MUNDOS = {
-  anime: { fuente: 'av1', ref: 'av1-catalogo', titulo: 'Anime' },
+  anime: { fuente: 'kta', ref: 'kta-directorio', titulo: 'Anime' },
   donghua: { fuente: 'md', ref: 'md-todas', titulo: 'Donghua' }
 };
 
@@ -13447,8 +13341,8 @@ function cuerpoExplorar(state) {
     }
   } else {
     nodos.push(headingAj('Explora por género', 'Explore by genre'));
-    nodos.push({ type: 'Text', text: 'El catálogo de AnimeAV1, género por género.', textEn: 'The AnimeAV1 catalog, genre by genre.', style: 'caption' });
-    const generos = generosDeFuente('av1');
+    nodos.push({ type: 'Text', text: 'El catálogo de Katanime, género por género.', textEn: 'The Katanime catalog, genre by genre.', style: 'caption' });
+    const generos = generosDeFuente('kta');
     const ROLES = ['primaryContainer', 'surfaceVariant'];
     const fichas = generos.map(function (g, i) {
       return {
@@ -13711,7 +13605,7 @@ async function screen(arg) {
       const bloques = [];
       const vistos = {};
       for (const fila of filasRieles) {
-        const fid = fila.fuente || 'av1';
+        const fid = fila.fuente || 'kta';
         if (!vistos[fid]) {
           vistos[fid] = true;
           bloques.push({ fuente: fid, rieles: [] });
@@ -13898,10 +13792,10 @@ async function screenEvent(e) {
    * de UNA página en el grid (40 tarjetas SLIM). */
   if (nombre === 'generoMundo') {
     const refSel = String(ev.arg || '');
-    const g = generosDeFuente('av1').filter(function (x) { return x.ref === refSel; })[0] || null;
+    const g = generosDeFuente('kta').filter(function (x) { return x.ref === refSel; })[0] || null;
     if (!g) return { toast: 'Ese género no existe.', state: Object.assign({}, state) };
     try {
-      const hoja = await FUENTES.av1.hoja(g.ref, '1');
+      const hoja = await FUENTES.kta.hoja(g.ref, '1');
       const items = (hoja && Array.isArray(hoja.items) ? hoja.items : []).slice(0, 40).map(compactarMundo);
       if (!items.length) {
         return { toast: 'El género «' + g.label + '» no trajo títulos ahora mismo.', state: Object.assign({}, state, { mundo: 'explorar', exploraGenero: g.ref, exploraLabel: g.label, exploraItems: [], exploraError: false }) };
@@ -14701,7 +14595,7 @@ async function proto_resolver_resolve(arg) {
  * en su propio carril (10 s), y un fallo no es nada (sin botón, sin
  * error). Regla de la guía: las sources deben ser mp4/HLS en hosts
  * PROPIOS — YouTube no sirve, y es lo único que traen hoy las fichas
- * de NekoStream y AnimeAV1, así que lo honesto es null. El día que una
+ * de NekoStream, así que lo honesto es null. El día que una
  * fuente sirva su propio mp4 cerca del «Ver tráiler», el botón nace
  * solo. La respuesta (null incluido) se cachea 7 días por ref. */
 function trailerCache(ref) {
@@ -14734,12 +14628,7 @@ async function trailer(ref) {
   }
   const fuentes = [];
   try {
-    if (p.fuente === 'av1') {
-      const raiz = await datosDe('/media/' + p.partes[0] + '/__data.json');
-      const media = raiz && raiz.media && typeof raiz.media === 'object' ? raiz.media : null;
-      const u = trailerUrlValida(media ? media.trailer : null);
-      if (u) fuentes.push({ url: u });
-    } else if (p.fuente === 'nks') {
+    if (p.fuente === 'nks') {
       const r = await traerNksPaciente('/es/anime/' + p.partes[0]);
       if (r && r.ok && r.text) {
         const pag = String(r.text);

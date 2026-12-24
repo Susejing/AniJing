@@ -1,7 +1,7 @@
 {
   "id": "anijing",
   "name": "AniJing",
-  "version": "0.9.57",
+  "version": "0.9.58",
   "apiVersion": 28,
   "entry": "plugin.js",
   "description": "Anijing es tu espacio ideal para descubrir, explorar y disfrutar de tus animes favoritos. Accede a un amplio catálogo de contenido desde diferentes fuentes,",
@@ -11,8 +11,6 @@
   "hosts": [
     "*.1024terabox.com",
     "*.anime-jl.net",
-    "graphql.anilist.co",
-    "s4.anilist.co",
     "*.dmcdn.net",
     "*.fireload.com",
     "*.image.tmdb.org",
@@ -39,9 +37,7 @@
     "ahvsh.com",
     "andreagrabinduce.com",
     "anime-jl.net",
-    "animeav1.com",
     "animejara.com",
-    "henaojara.buzz",
     "animeyt.cc",
     "api.allorigins.win",
     "api.codetabs.com",
@@ -63,7 +59,6 @@
     "bysewihe.com",
     "bysezoxexe.com",
     "bz.beatz-anime.net",
-    "cdn.animeav1.com",
     "charlestoughrace.com",
     "cloudwindow-route.com",
     "d-s.io",
@@ -107,10 +102,11 @@
     "filemoon.to",
     "filemoon.wf",
     "fireload.com",
+    "graphql.anilist.co",
     "gupload.site",
-    "henaojara2.com",
+    "henaojara.buzz",
     "henaojara.com",
-    "ww1.henaojara.net",
+    "henaojara2.com",
     "hexload.com",
     "hexload.net",
     "hj.animejara.com",
@@ -122,6 +118,7 @@
     "ivanime.top",
     "jeremyparticipantanything.com",
     "jilliandescribecompany.com",
+    "katanime.net",
     "latanime.org",
     "lulucdn.com",
     "lulustream.com",
@@ -166,6 +163,7 @@
     "s1.savefiles.com",
     "s2.savefiles.com",
     "s3.savefiles.com",
+    "s4.anilist.co",
     "s4.savefiles.com",
     "s5.savefiles.com",
     "saidochesto.top",
@@ -213,6 +211,7 @@
     "voeunblock.com",
     "wishfast.top",
     "wolfstream.com",
+    "ww1.henaojara.net",
     "www.animeyt.cc",
     "www.az-animex.com",
     "www.beatz-anime.net",
@@ -301,31 +300,6 @@
   "color": "#7C3AED",
   "icon": "icon.png",
   "settings": [
-    {
-      "key": "idioma",
-      "type": "select",
-      "label": "Idioma preferido",
-      "hint": "Filtra los servidores por idioma (solo AnimeAV1)",
-      "default": "auto",
-      "options": [
-        {
-          "value": "auto",
-          "label": "Automático (todos)"
-        },
-        {
-          "value": "sub",
-          "label": "Subtitulado"
-        },
-        {
-          "value": "dub",
-          "label": "Doblado"
-        },
-        {
-          "value": "dub-sub",
-          "label": "Doblado o subtitulado"
-        }
-      ]
-    },
     {
       "key": "servidor",
       "type": "select",
@@ -550,7 +524,7 @@
   },
   "signature": {
     "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
-    "value": "0492c32c2bf8ab8415f2ae5d9a5612edc3aaf6a4fe05a9c707dbd44630ab5272c4d3ffddab614d973024fbf6107b07cdddaba5b91ad2b7354998236cefa10800"
+    "value": "70ae4ee5c22bf3058a944e163065224a167fff0d8bb1b74b513f9527494c14403bdfc843cbce9eac885996a15ce9a6d790b107a7ca26c4c0096cf0d6a10e6409"
   },
   "jobs": [
     {
