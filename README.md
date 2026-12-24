@@ -25,6 +25,14 @@ Susejing/AniJing
 
 Esta versión pide los mismos dos permisos de siempre — abrir páginas web ocultas para encontrar el video y conectarse a cualquier servidor público para el stream — más los hosts de la familia TeraBox y de FireLoad (para sus ventanillas y sus descargas), así que Kino pedirá re-aprobación una vez al actualizar. Las ventanillas de TeraBox y FireLoad son ventanas de navegador que solo se abren cuando tú tocas su botón en los ajustes del plugin, que ves y manejas tú (nunca solas ni escondidas); lo que tecles adentro jamás pasa por el plugin — Kino guarda la sesión sellada. La pantalla propia no pide ningún permiso nuevo, pero sí un Kino reciente (0.9.81 o mayor, el de la barrita única): con uno más viejo la app pedirá actualizarse antes de instalar esta versión.
 
+## Verificación de Telegram
+
+AniJing usa la verificación oficial de Kino: para usarlo hay que estar verificado en el [grupo de Telegram de Kino](https://t.me/Kinoapptv). Al instalar o actualizar, Kino te invita a unirte y vincular tu cuenta de Telegram (una sola vez por aparato); la primera vez que abras AniJing verás un candado con un botón **«Verificar ahora»** y otro para unirte al grupo.
+
+- La verificación se guarda en tu aparato y no caduca, pero se repite si reinstalas el plugin o si apagas «Dejar que sepa mi usuario de Telegram» en Ajustes.
+- Kino le da al plugin un identificador estable de tu Telegram (un pseudónimo), nunca tu nombre ni tu número.
+
+
 ## Licencia
 
 GPL-3.0 © 2026 Susejing. Los algoritmos de decodificación (el baile de Voe, el packer p.a.c.k.e.r, el AES de UPNShare) son reimplementaciones propias de patrones públicos de la comunidad Kino; no se copió código de otros plugins.
