@@ -1712,9 +1712,10 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.56';
+const VERSION = '0.9.57';
 // 0.9.55 «EL CANDADO VIVO»: la verificación vale ~24 h y se re-chequea con la bóveda de Kino (vault). Quien sale del grupo de Telegram queda fuera en máximo un día.
 // 0.9.56 «EL ESPAÑOL PRIMERO» + «EL CATÁLOGO COMPLETO»: NekoStream caza el español como su propio player (el mp4 sin pistas ES ya no sale a la carrera, espera a los demás proveedores y la despensa madura con una segunda pasada) y estrena todas las secciones del home del sitio: Los más esperados, Top películas de temporada/todos los tiempos, Top animes, últimos lanzamientos y los tops temáticos de 30 días.
+// 0.9.57 «LA TRADUCCIÓN DEL SITIO» + «EL SITIO ENTERO»: si nadie trae pista española, el SERVIDOR de nekostream traduce una pista inglesa (?translate=es, la misma puerta de su player); la despensa se pregunta caliente (antes del bucle), las pistas viajan con su idioma real (es-419/es-ES) y el catálogo completo: 6 secciones + 34 tops de género + el directorio A-Z de /es/animes.
 // 0.9.54 «EL INICIO SILENCIOSO»: sin verificar, el Inicio de Kino muestra una fila guía en vez del error «no cargó».
 // ── El candado de Telegram (capacidades «identity» y «vault», Kino 0.9.90+) ───────────────
 // AniJing solo funciona para quien está en el grupo de Kino en Telegram
@@ -10444,14 +10445,57 @@ const BASE_NKS = 'https://nekostream.win';
  * los géneros de una ficha son enlaces /es/catalogo/<slug> y hay que
  * escribir fuera las filas fijas para no confundirlas con géneros.
  * Los slugs de género del sitio son INGLESES (vistos en las fichas). */
-const NKS_FILAS_FIJAS = { semanal: 1, populares: 1, peliculas: 1, 'peliculas-global': 1, esperados: 1, estrenos: 1, supernatural: 1, space: 1, vampire: 1, psicologico: 1 };
+/* v0.9.57: el censo completo enseñó que los «temáticos» (sobrenatural,
+ * espacio, vampiros, psicológico) SON GÉNEROS más: vuelven a las fichas
+ * y salen de la lista de exclusiones. Las 6 fijas no son géneros. */
+const NKS_FILAS_FIJAS = { semanal: 1, populares: 1, peliculas: 1, 'peliculas-global': 1, esperados: 1, estrenos: 1 };
+/* v0.9.57 «EL SITIO ENTERO»: TODOS los slugs vivos del sitio, sondeados
+ * uno por uno (200 con tarjetas y paginación): las 6 fijas del home, los
+ * 34 tops de género «más vistos en 30 días» y el directorio A-Z. */
+const NKS_CATS = {
+  semanal: 1, populares: 1, peliculas: 1, 'peliculas-global': 1, esperados: 1, estrenos: 1,
+  action: 1, adventure: 1, comedy: 1, drama: 1, fantasy: 1, horror: 1, isekai: 1, mecha: 1,
+  mystery: 1, 'slice-of-life': 1, sports: 1, thriller: 1, school: 1, shounen: 1, shoujo: 1,
+  seinen: 1, josei: 1, ecchi: 1, harem: 1, music: 1, historical: 1, samurai: 1, military: 1,
+  parody: 1, magic: 1, 'martial-arts': 1, 'super-power': 1, mythology: 1, romance: 1, 'sci-fi': 1,
+  supernatural: 1, space: 1, vampire: 1, psychological: 1, directorio: 1
+};
+const NKS_EN_PARALELO = 8;
 const NKS_GENEROS = {
   accion: 'action',
-  romance: 'romance',
-  fantasia: 'fantasy',
-  'ciencia-ficcion': 'sci-fi',
+  aventuras: 'adventure',
+  comedia: 'comedy',
   drama: 'drama',
-  comedia: 'comedy'
+  fantasia: 'fantasy',
+  terror: 'horror',
+  isekai: 'isekai',
+  mecha: 'mecha',
+  misterio: 'mystery',
+  'vida-cotidiana': 'slice-of-life',
+  deportes: 'sports',
+  suspense: 'thriller',
+  escolar: 'school',
+  shounen: 'shounen',
+  shoujo: 'shoujo',
+  seinen: 'seinen',
+  josei: 'josei',
+  ecchi: 'ecchi',
+  harem: 'harem',
+  musica: 'music',
+  historico: 'historical',
+  samurais: 'samurai',
+  militar: 'military',
+  parodia: 'parody',
+  magia: 'magic',
+  'artes-marciales': 'martial-arts',
+  superpoderes: 'super-power',
+  mitologia: 'mythology',
+  romance: 'romance',
+  'ciencia-ficcion': 'sci-fi',
+  sobrenatural: 'supernatural',
+  espacio: 'space',
+  vampiros: 'vampire',
+  psicologico: 'psychological'
 };
 
 async function traerNks(camino, timeoutMs) {
@@ -10663,10 +10707,12 @@ function nksCaminoDe(ref) {
   const s = String(ref || '');
   if (s.indexOf('nks-cat:') === 0) {
     const slug = s.slice(8);
-    /* v0.9.56: las secciones del home del sitio, cada una con su
-     * slug vivo en /es/catalogo/<slug> (sondeadas una a una:
-     * esperados, estrenos y los tops temáticos de 30 días). */
-    if (slug === 'semanal' || slug === 'populares' || slug === 'peliculas' || slug === 'peliculas-global' || slug === 'esperados' || slug === 'estrenos' || slug === 'supernatural' || slug === 'space' || slug === 'vampire' || slug === 'psicologico') return '/es/catalogo/' + slug;
+    /* v0.9.57: NKS_CATS trae el censo completo (41 secciones) y el
+     * directorio A-Z vive en /es/animes (48 títulos por página,
+     * cientos de páginas, vacío al final para que el «Ver más»
+     * sepa parar). */
+    if (slug === 'directorio') return '/es/animes';
+    if (NKS_CATS[slug]) return '/es/catalogo/' + slug;
     return '';
   }
   if (s.indexOf('nks-gen:') === 0) {
@@ -10970,20 +11016,42 @@ async function nksVideoSirve(url, tipo, proveedor, server) {
  * /api/subtitulos-locales (local = almacen propio, open = busqueda
  * afuera; 202 = buscando todavia). Kino acepta pistas sueltas
  * vtt/srt junto al stream (subtitles del contrato), asi que el
- * plugin caza el espanol por tres puertas: la pista es de la
+ * plugin caza el espanol por CUATRO puertas: la pista es de la
  * respuesta del proveedor, un proveedor vecino con espanol (el
- * relevo, como chooseStream), y la despensa del sitio. */
+ * relevo, como chooseStream), la despensa del sitio, y desde la
+ * 0.9.57 LA TRADUCCIÓN DEL SITIO (su servidor traduce una pista
+ * en al espanol con ?translate=es - la misma puerta de su player,
+ * que asi SIEMPRE termina con espanol). */
 function nksSubsUtiles(j) {
   const lista = (j && typeof j === 'object' && Array.isArray(j.subtitles)) ? j.subtitles : [];
   const utiles = [];
+  const textos = [];
   const convertibles = [];
+  const inglesas = [];
   let descartadas = 0;
   for (let i = 0; i < lista.length; i++) {
     const t = lista[i];
-    if (!t || typeof t.url !== 'string' || !t.url) continue;
-    const lang = String(t.lang || '').toLowerCase().replace(/_/g, '-');
-    if (!/^(es|spa|spanish)([-]|$)/i.test(lang)) continue;
+    if (!t) continue;
+    const lang = String(t.lang || '').toLowerCase().replace(/_/g, '-').replace(/^([a-z]{2,3})-([a-z]{2,4})$/, function (m, a, b) { return a + '-' + b.toUpperCase(); });
+    const esLa = /^(es|spa|spanish)([-]|$)/i.test(lang);
+    const enLa = !esLa && /^(en|eng)([-]|$)/i.test(lang);
+    if (!esLa && !enLa) continue;
     if (/forced|forzados/i.test(String(t.label || ''))) continue;
+    /* v0.9.57: la pista puede viajar ya DESCIFRADA (t.text, como
+     * hace trackScore del sitio): vtt/srt tal cual y ass se
+     * convierte aquí mismo (nksAssAVtt es function y sube). */
+    if (esLa && typeof t.text === 'string' && t.text) {
+      let fmtT = String(t.format || '').toLowerCase();
+      if (fmtT === 'ssa') fmtT = 'ass';
+      if (fmtT === 'ass') {
+        const vttT = nksAssAVtt(t.text);
+        if (vttT && textos.length < 2) textos.push({ lang: /^(spa|spanish)/i.test(lang) ? 'es' : lang, text: vttT, format: 'vtt' });
+      } else if ((fmtT === 'vtt' || fmtT === 'srt') && t.text.length > 40 && t.text.length < 1900000 && textos.length < 2) {
+        textos.push({ lang: /^(spa|spanish)/i.test(lang) ? 'es' : lang, text: t.text, format: fmtT });
+      }
+      continue;
+    }
+    if (typeof t.url !== 'string' || !t.url) continue;
     const url = nksAbsoluta(t.url);
     if (url.indexOf(BASE_NKS + '/') !== 0) { descartadas++; continue; }
     let fmt = String(t.format || '').toLowerCase();
@@ -10991,26 +11059,39 @@ function nksSubsUtiles(j) {
       fmt = /\.vtt(?:[?#]|$)/i.test(url) ? 'vtt' : (/\.srt(?:[?#]|$)/i.test(url) ? 'srt' : (/\.ass(?:[?#]|$)/i.test(url) ? 'ass' : ''));
     }
     if (fmt !== 'vtt' && fmt !== 'srt' && fmt !== 'ass') { descartadas++; continue; }
+    /* v0.9.57: las pistas EN viajan aparte: alimentan la traducción. */
+    if (enLa) {
+      let yaE = false;
+      for (let u = 0; u < inglesas.length; u++) if (inglesas[u].url === url) yaE = true;
+      if (!yaE && inglesas.length < 2) inglesas.push({ lang: 'en', url: url, format: fmt });
+      continue;
+    }
     let ya = false;
     for (let u = 0; u < utiles.length; u++) if (utiles[u].url === url) ya = true;
     for (let u = 0; u < convertibles.length; u++) if (convertibles[u].url === url) ya = true;
     /* v0.9.43 «EL ESPAÑOL ASS»: la despensa guarda el español de
-     * algunos animes SOLO en formato .ass (The World's Strongest
-     * Witch: es-419 y es-ES, las «2 descartadas» del Registro de la
-     * 0.9.42) - Kino solo acepta vtt/srt por url, pero el contrato
-     * apiVersion 25 acepta el TEXTO descifrado inline (format
-     * vtt/srt, sin url, 2 MB). La pista ass viaja como CONVERTIBLE:
-     * se baja y se convierte a vtt recién cuando no hay pistas es
-     * vtt/srt por url y el aparato confiesa kino.pluginApiVersion
-     * >= 25 (el manifiesto declara el enhancement 25). */
+     * algunos animes SOLO en formato .ass - Kino solo acepta
+     * vtt/srt por url, pero el contrato apiVersion 25 acepta el
+     * TEXTO descifrado inline (format vtt/srt, sin url, 2 MB). La
+     * pista ass viaja como CONVERTIBLE: se baja y se convierte a
+     * vtt cuando no hay pistas es vtt/srt por url y el aparato
+     * confiesa kino.pluginApiVersion >= 25. */
     if (fmt === 'ass') {
       if (!ya && convertibles.length < 2) convertibles.push({ lang: 'es', url: url, format: 'ass' });
       continue;
     }
-    if (!ya) utiles.push({ lang: 'es', url: url, format: fmt });
-    if (utiles.length >= 3) break;
+    /* v0.9.57: el idioma REAL viaja en la pista (es-419, es-ES, es):
+     * Kino lo enseña en su menú y lo elige por la preferencia de
+     * idioma de la persona - español latino y de España se ven. */
+    if (!ya) utiles.push({ lang: /^(spa|spanish)/i.test(lang) ? 'es' : lang, url: url, format: fmt });
+    /* v0.9.57: se sigue recorriendo aunque el español ya esté lleno:
+     * las pistas EN (traducción), las ass y los textos pueden venir
+     * MÁS ABAJO en la lista (la despensa real ordena por idioma y el
+     * es-419 suele salir tarde) - solo se corta cuando TODO está
+     * lleno. */
+    if (utiles.length >= 3 && convertibles.length >= 2 && textos.length >= 2 && inglesas.length >= 2) break;
   }
-  return { utiles: utiles, convertibles: convertibles, descartadas: descartadas };
+  return { utiles: utiles, textos: textos, convertibles: convertibles, inglesas: inglesas, descartadas: descartadas };
 }
 
 async function nksSubSirve(s) {
@@ -11022,7 +11103,8 @@ async function nksSubSirve(s) {
 
 async function nksSubsVerificadas(subs) {
   const buenas = [];
-  for (let i = 0; i < subs.length && buenas.length < 2; i++) {
+  /* v0.9.57: hasta 3 (es-419 + es-ES + es). */
+  for (let i = 0; i < subs.length && buenas.length < 3; i++) {
     if (await nksSubSirve(subs[i])) buenas.push(subs[i]);
     else log('nks subs: pista es no abre · ' + String(subs[i].url).slice(0, 130));
   }
@@ -11145,6 +11227,64 @@ async function nksSubTexto(ass) {
   }
 }
 
+/* v0.9.57 «LA TRADUCCIÓN DEL SITIO»: cuando NADIE tiene pista es, el
+ * servidor de nekostream TRADUCE una pista en (es la puerta de
+ * translateMissing de su player.js): GET <url-pista>?translate=es
+ * responde 202 mientras trabaja y luego {url}; esa url sirve el vtt
+ * en espanol (202 con progress hasta que esta listo). Si la url
+ * traducida vive en el host del sitio se entrega por URL (sin gate
+ * de texto); si viviera en otro host se baja el texto y viaja
+ * inline (apiVersion 25). */
+async function nksTraducir(pistaEn) {
+  if (!pistaEn || !pistaEn.url) return null;
+  const urlTrad = pistaEn.url + (pistaEn.url.indexOf('?') >= 0 ? '&' : '?') + 'translate=es';
+  const puedeDormir = typeof kino.sleep === 'function';
+  try {
+    let urlFinal = '';
+    for (let paso = 0; paso < 30; paso++) {
+      const r = await traer(urlTrad, { headers: { Referer: BASE_NKS + '/' }, timeoutMs: 8000, cuerpoSiempre: true });
+      if (r && r.status === 202) {
+        if (!puedeDormir) return null;
+        try { await kino.sleep(2500); } catch (eS) {}
+        continue;
+      }
+      if (!r || !r.ok || !r.text) return null;
+      let j = null;
+      try { j = JSON.parse(r.text); } catch (eJ) {}
+      if (j && typeof j === 'object' && typeof j.url === 'string' && j.url) urlFinal = nksAbsoluta(j.url);
+      break;
+    }
+    if (!urlFinal) return null;
+    /* el vtt cocina del lado del sitio: 202 con progress hasta 200. */
+    let lista = false;
+    for (let paso = 0; paso < 30; paso++) {
+      const r = await traer(urlFinal, { maxBytes: 512, headers: { Referer: BASE_NKS + '/' }, timeoutMs: 8000, cuerpoSiempre: true });
+      if (r && r.status === 202) {
+        if (!puedeDormir) return null;
+        try { await kino.sleep(700); } catch (eS2) {}
+        continue;
+      }
+      if (r && r.ok) lista = true;
+      break;
+    }
+    if (!lista) return null;
+    if (urlFinal.indexOf(BASE_NKS + '/') === 0) {
+      log('nks subs: pista EN traducida a espanol por el servidor del sitio - entregada por url');
+      return { lang: 'es', url: urlFinal, format: 'vtt', traducida: true };
+    }
+    if (!nksTextoSubsOk()) return null;
+    const rT = await traer(urlFinal, { maxBytes: 1000000, headers: { Referer: BASE_NKS + '/' }, timeoutMs: 8000, cuerpoSiempre: true });
+    if (!rT || !rT.ok || !rT.text) return null;
+    const texto = String(rT.text);
+    if (texto.length < 40 || texto.length > 1900000) return null;
+    log('nks subs: pista EN traducida a espanol por el servidor del sitio - entregada como texto (' + Math.round(texto.length / 1024) + ' KB)');
+    return { lang: 'es', text: texto, format: 'vtt', traducida: true };
+  } catch (e) {
+    log('nks subs: la traduccion del sitio fallo · ' + String((e && e.message) || e).slice(0, 60));
+    return null;
+  }
+}
+
 
 async function nksSubsLocales(vidId, vidEp) {
   const fuentes = [{ source: 'local', extra: '' }, { source: 'open', extra: '&check_original=1' }];
@@ -11162,6 +11302,8 @@ async function nksSubsLocales(vidId, vidEp) {
   }));
   const utiles = [];
   const convertibles = [];
+  const en = [];
+  const textos = [];
   for (let i = 0; i < salas.length; i++) {
     const r = salas[i].r;
     if (!r || r.status === 202) {
@@ -11186,8 +11328,16 @@ async function nksSubsLocales(vidId, vidEp) {
       for (let y = 0; y < convertibles.length; y++) if (convertibles[y].url === info.convertibles[u].url) ya = true;
       if (!ya) convertibles.push(info.convertibles[u]);
     }
+    /* v0.9.57: las pistas EN (para la traducción) y los textos es
+     * descifrados también viajan desde la despensa. */
+    for (let u = 0; u < (info.inglesas || []).length; u++) {
+      let ya = false;
+      for (let y = 0; y < en.length; y++) if (en[y].url === info.inglesas[u].url) ya = true;
+      if (!ya && en.length < 2) en.push(info.inglesas[u]);
+    }
+    for (let u = 0; u < (info.textos || []).length && textos.length < 2; u++) textos.push(info.textos[u]);
   }
-  return { urls: utiles.slice(0, 2), ass: convertibles.slice(0, 2) };
+  return { urls: utiles.slice(0, 3), ass: convertibles.slice(0, 2), en: en, textos: textos };
 }
 
 async function nksApiPlay(id, num) {
@@ -11240,11 +11390,26 @@ async function nksApiPlay(id, num) {
    * por cada proveedor (despensaYa). */
   let garantizado = null;
   let despensaYa = null;
+  /* v0.9.57: las pistas EN (despensa + proveedores) alimentan la
+   * traducción del sitio. */
+  let pistasEn = [];
   const candidatos = [];
-  for (let i = 0; i < orden.length && intentos < 9; i++) {
+  /* v0.9.57 «LA DESPENSA CALIENTE»: se pregunta ANTES del bucle:
+   * la búsqueda abierta ({pending:true}) madura DEL LADO DEL SITIO
+   * mientras los proveedores responden (el player del sitio espera
+   * hasta ~7 min; aquí la pasada final llega con la cocción
+   * empezada). */
+  try {
+    despensaYa = await nksSubsLocales(vidId, vidEp);
+    pistasEn = (despensaYa && despensaYa.en ? despensaYa.en.slice(0, 2) : []);
+  } catch (eD0) {}
+  /* v0.9.57: hasta 14 intentos (el sitio tiene 14 proveedores y
+   * elige el que trae espanol - con garantizado en la mano ya no
+   * hay prisa por volver). */
+  for (let i = 0; i < orden.length && intentos < 14; i++) {
     const proveedor = orden[i];
     const saltos = [];
-    for (let vuelta = 0; vuelta < 3 && intentos < 9; vuelta++) {
+    for (let vuelta = 0; vuelta < 3 && intentos < 14; vuelta++) {
       intentos++;
       let r = null;
       try {
@@ -11268,8 +11433,14 @@ async function nksApiPlay(id, num) {
       /* v0.9.41: cada respuesta trae su arsenal de subtitulos - se
        * caza la pista espanola util (vtt/srt en host propio) y la
        * marca spanishHls (el hls ya trae el espanol adentro). */
-      const subsInfo = (j && typeof j === 'object') ? nksSubsUtiles(j) : { utiles: [], convertibles: [], descartadas: 0 };
+      const subsInfo = (j && typeof j === 'object') ? nksSubsUtiles(j) : { utiles: [], textos: [], convertibles: [], inglesas: [], descartadas: 0 };
       const subsEs = subsInfo.utiles;
+      /* v0.9.57: las pistas EN de este proveedor alimentan la traducción. */
+      for (let ie = 0; ie < subsInfo.inglesas.length && pistasEn.length < 4; ie++) {
+        let yaI = false;
+        for (let yi = 0; yi < pistasEn.length; yi++) if (pistasEn[yi].url === subsInfo.inglesas[ie].url) yaI = true;
+        if (!yaI) pistasEn.push(subsInfo.inglesas[ie]);
+      }
       const assEs = subsInfo.convertibles;
       const spanishHls = !!(j && typeof j === 'object' && j.spanishHls);
       if (assEs.length && !subsEs.length) {
@@ -11298,7 +11469,7 @@ async function nksApiPlay(id, num) {
       const esMp4 = tipo === 'mp4' || /\.(?:mp4|webm|mkv|mov)(?:[?#]|$)/i.test(url);
       if (esMp4) {
         if (await nksVideoSirve(url, tipo || '', proveedor, server)) {
-          let subsMp4 = subsEs.slice(0, 2);
+          let subsMp4 = subsEs.slice(0, 3);
           let subTexto = null;
           if (!subsMp4.length) {
             if (!despensaYa) despensaYa = await nksSubsLocales(vidId, vidEp);
@@ -11306,8 +11477,10 @@ async function nksApiPlay(id, num) {
             if (!subsMp4.length && despensaYa.ass.length) subTexto = await nksSubTexto(despensaYa.ass[0]);
           }
           subsMp4 = await nksSubsVerificadas(subsMp4);
-          const todas = subsMp4.slice(0, 2);
-          if (subTexto && todas.length < 2) todas.push(subTexto);
+          const todas = subsMp4.slice(0, 3);
+          if (subTexto && todas.length < 3) todas.push(subTexto);
+          /* v0.9.57: textos es ya descifrados que trajo el proveedor. */
+          for (let it = 0; it < ((subsInfo.textos) || []).length && todas.length < 3; it++) todas.push(subsInfo.textos[it]);
           /* v0.9.56 «EL ESPAÑOL PRIMERO»: el player del sitio elige
            * la fuente por su pista española (chooseStream:
            * spanishHls o una pista es en data.subtitles) - el mp4
@@ -11334,7 +11507,7 @@ async function nksApiPlay(id, num) {
            * garantizado sin español - es el chooseStream del
            * sitio: la fuente se elige por su pista española. */
           if (garantizado && (subsEs.length || spanishHls)) {
-            const subsHls = await nksSubsVerificadas(subsEs.slice(0, 2));
+            const subsHls = await nksSubsVerificadas(subsEs.slice(0, 3));
             log('nks via directa: ' + (tipo || 'hls') + ' con SUBTITULOS EN ESPANOL [proveedor ' + proveedor + (server ? ', ' + server : '') + '] gana al mp4 sin español' + (subsHls.length ? ' + ' + subsHls.length + ' pista(s) ES' : ' (spanishHls, el español va adentro)'));
             return { url: url, tipo: tipo || 'hls', como: proveedor, subs: subsHls };
           }
@@ -11362,16 +11535,36 @@ async function nksApiPlay(id, num) {
      * abierta ({pending:true}, el 202) madura del lado del sitio
      * mientras el bucle hablaba con los demás proveedores. */
     let subsFin = [];
+    let textosFin = [];
     let subTextoFin = null;
     try {
       const despensaFin = await nksSubsLocales(vidId, vidEp);
       subsFin = despensaFin.urls;
+      textosFin = despensaFin.textos || [];
+      /* la 2ª pasada puede traer las EN que la 1ª aún buscaba. */
+      for (let ie2 = 0; ie2 < (despensaFin.en || []).length && pistasEn.length < 4; ie2++) {
+        let yaI2 = false;
+        for (let yi2 = 0; yi2 < pistasEn.length; yi2++) if (pistasEn[yi2].url === despensaFin.en[ie2].url) yaI2 = true;
+        if (!yaI2) pistasEn.push(despensaFin.en[ie2]);
+      }
       if (!subsFin.length && despensaFin.ass.length && nksTextoSubsOk()) subTextoFin = await nksSubTexto(despensaFin.ass[0]);
     } catch (eF) {}
     subsFin = await nksSubsVerificadas(subsFin);
-    const todasFin = subsFin.slice(0, 2);
-    if (subTextoFin && todasFin.length < 2) todasFin.push(subTextoFin);
-    log('nks via directa: ningún proveedor confesó español - el MP4 garantizado [proveedor ' + garantizado.como + (garantizado.server ? ', ' + garantizado.server : '') + ']' + (todasFin.length ? ' + ' + todasFin.length + ' pista(s) ES de la despensa (segunda pasada)' : ' - sin pistas ES'));
+    const todasFin = subsFin.slice(0, 3);
+    if (subTextoFin && todasFin.length < 3) todasFin.push(subTextoFin);
+    for (let it2 = 0; it2 < textosFin.length && todasFin.length < 3; it2++) todasFin.push(textosFin[it2]);
+    /* v0.9.57 «LA TRADUCCIÓN DEL SITIO»: sin pistas ES en ningún
+     * lado, el SERVIDOR del sitio traduce una pista EN - la misma
+     * puerta de su player, para que el espanol SIEMPRE exista. */
+    if (!todasFin.length && pistasEn.length) {
+      const traducida = await nksTraducir(pistasEn[0]);
+      if (traducida) todasFin.push(traducida);
+      else if (pistasEn.length > 1) {
+        const traducida2 = await nksTraducir(pistasEn[1]);
+        if (traducida2) todasFin.push(traducida2);
+      }
+    }
+    log('nks via directa: el MP4 garantizado [proveedor ' + garantizado.como + (garantizado.server ? ', ' + garantizado.server : '') + ']' + (todasFin.length ? ' + ' + todasFin.length + ' pista(s) ES' + (todasFin[0] && todasFin[0].traducida ? ' (traducida por el sitio)' : ' (despensa, segunda pasada)') : ' - sin pistas ES (nadie confeso espanol)'));
     return { url: garantizado.url, tipo: 'mp4', como: garantizado.como, subs: todasFin };
   }
   if (respaldo) {
@@ -11418,10 +11611,18 @@ async function nksApiPlay(id, num) {
         confesiones.push((cand.server || cand.como) + ' limpio no abre');
       }
     }
-    let subs = (respaldo.subsEs && respaldo.subsEs.length) ? respaldo.subsEs.slice(0, 2) : [];
+    let subs = (respaldo.subsEs && respaldo.subsEs.length) ? respaldo.subsEs.slice(0, 3) : [];
     let subTexto = null;
     if (!subs.length && despensaEs === null) despensaEs = await nksSubsLocales(vidId, vidEp);
-    if (!subs.length && despensaEs) subs = despensaEs.urls.slice(0, 2);
+    if (!subs.length && despensaEs) subs = despensaEs.urls.slice(0, 3);
+    /* v0.9.57: las EN de la despensa del respaldo también cuentan. */
+    if (despensaEs && despensaEs.en) {
+      for (let ie3 = 0; ie3 < despensaEs.en.length && pistasEn.length < 4; ie3++) {
+        let yaI3 = false;
+        for (let yi3 = 0; yi3 < pistasEn.length; yi3++) if (pistasEn[yi3].url === despensaEs.en[ie3].url) yaI3 = true;
+        if (!yaI3) pistasEn.push(despensaEs.en[ie3]);
+      }
+    }
     subs = await nksSubsVerificadas(subs);
     /* v0.9.43 «EL ESPAÑOL ASS»: si ni el stream ni la despensa
      * traen pista es por url, pero la despensa guarda una ass
@@ -11433,9 +11634,15 @@ async function nksApiPlay(id, num) {
         log('nks via directa: el espanol solo vive en una pista ass - convertida a texto y entregada inline');
       }
     }
-    const todas = subs.slice(0, 2);
-    if (subTexto && todas.length < 2) todas.push(subTexto);
-    log('nks via directa: sin mp4 entre los proveedores - el respaldo ' + respaldo.tipo + ' [proveedor ' + respaldo.como + ']' + (todas.length ? ' + ' + todas.length + ' pista(s) ES' : '') + (respaldo.spanishHls ? ' (spanishHls)' : '') + (/softsub/i.test(String(respaldo.server || '')) ? ' (stream limpio)' : ''));
+    const todas = subs.slice(0, 3);
+    if (subTexto && todas.length < 3) todas.push(subTexto);
+    for (let it3 = 0; it3 < ((despensaEs && despensaEs.textos) || []).length && todas.length < 3; it3++) todas.push(despensaEs.textos[it3]);
+    /* v0.9.57: la traducción del sitio también en la vía del respaldo. */
+    if (!todas.length && pistasEn.length) {
+      const traducida = await nksTraducir(pistasEn[0]);
+      if (traducida) todas.push(traducida);
+    }
+    log('nks via directa: sin mp4 entre los proveedores - el respaldo ' + respaldo.tipo + ' [proveedor ' + respaldo.como + ']' + (todas.length ? ' + ' + todas.length + ' pista(s) ES' + (todas[0] && todas[0].traducida ? ' (traducida por el sitio)' : '') : '') + (respaldo.spanishHls ? ' (spanishHls)' : '') + (/softsub/i.test(String(respaldo.server || '')) ? ' (stream limpio)' : ''));
     return { url: respaldo.url, tipo: respaldo.tipo, como: respaldo.como, subs: todas };
   }
   /* v0.9.44 «EL RELEVO DEL RESOLUTOR»: no quedó ni mp4 ni respaldo, pero
@@ -11446,7 +11653,7 @@ async function nksApiPlay(id, num) {
     let subsEmb = [];
     try {
       const dpEmb = await nksSubsLocales(vidId, vidEp);
-      subsEmb = await nksSubsVerificadas(dpEmb.urls.slice(0, 2));
+      subsEmb = await nksSubsVerificadas(dpEmb.urls.slice(0, 3));
     } catch (eSb) {}
     log('nks via directa: sin mp4 y sin respaldo - ' + embeds.length + ' embed(s) [proveedor ' + embeds[0].como + '] entregados al resolutor de Kino (apiVersion 34)' + (subsEmb.length ? ' + ' + subsEmb.length + ' pista(s) ES' : ''));
     return {
@@ -11484,39 +11691,63 @@ registrarFuente({
   },
 
   async portada(solo) {
-    /* v0.9.56 «EL CATÁLOGO COMPLETO»: el home del sitio confesó
-     * TODAS sus secciones y cada una vive en /es/catalogo/<slug>:
-     * semanal, esperados, películas de temporada, películas de
-     * todos los tiempos, top animes, últimos lanzamientos y los
-     * tops temáticos de «más vistos en 30 días» (sobrenatural,
-     * espacio, ciencia ficción, vampiros, psicológico). 16 filas
-     * en la pantalla propia de NekoStream; el núcleo «Todas» sigue
-     * con su par de siempre (NUCLEO_TODAS). */
+    /* v0.9.57 «EL SITIO ENTERO»: el censo completo del catálogo -
+     * cada slug sondeado en vivo: las 6 secciones del home, los 34
+     * tops de género de «más vistos en 30 días» (los «temáticos»
+     * eran solo 4 de ellos) y el directorio A-Z de /es/animes (48
+     * títulos por página, cientos de páginas). 41 filas en la
+     * pantalla propia de NekoStream, en lotes de 8; el núcleo
+     * «Todas» sigue con su par de siempre (NUCLEO_TODAS). */
     let defs = [
       { id: 'nks-semanal', titulo: 'Top semanal · NekoStream', ref: 'nks-cat:semanal' },
-      { id: 'nks-populares', titulo: 'Top animes de todos los tiempos · NekoStream', ref: 'nks-cat:populares' },
+      { id: 'nks-esperados', titulo: 'Los más esperados · NekoStream', ref: 'nks-cat:esperados' },
       { id: 'nks-peliculas', titulo: 'Top películas de esta temporada · NekoStream', ref: 'nks-cat:peliculas' },
       { id: 'nks-peliculas-global', titulo: 'Top películas de todos los tiempos · NekoStream', ref: 'nks-cat:peliculas-global' },
-      { id: 'nks-esperados', titulo: 'Los más esperados · NekoStream', ref: 'nks-cat:esperados' },
+      { id: 'nks-populares', titulo: 'Top animes de todos los tiempos · NekoStream', ref: 'nks-cat:populares' },
       { id: 'nks-estrenos', titulo: 'Últimos lanzamientos · NekoStream', ref: 'nks-cat:estrenos' },
-      { id: 'nks-sobrenatural', titulo: 'Top sobrenatural · NekoStream', ref: 'nks-cat:supernatural' },
-      { id: 'nks-espacio', titulo: 'Top espacio · NekoStream', ref: 'nks-cat:space' },
-      { id: 'nks-vampiros', titulo: 'Top vampiros · NekoStream', ref: 'nks-cat:vampire' },
-      { id: 'nks-psicologico', titulo: 'Top psicológico · NekoStream', ref: 'nks-cat:psicologico' },
-      { id: 'nks-gen-accion', titulo: 'Acción · NekoStream', ref: 'nks-gen:accion' },
-      { id: 'nks-gen-romance', titulo: 'Romance · NekoStream', ref: 'nks-gen:romance' },
-      { id: 'nks-gen-fantasia', titulo: 'Fantasía · NekoStream', ref: 'nks-gen:fantasia' },
-      { id: 'nks-gen-ciencia-ficcion', titulo: 'Top ciencia ficción · NekoStream', ref: 'nks-gen:ciencia-ficcion' },
-      { id: 'nks-gen-comedia', titulo: 'Comedia · NekoStream', ref: 'nks-gen:comedia' },
-      { id: 'nks-gen-drama', titulo: 'Drama · NekoStream', ref: 'nks-gen:drama' }
+      { id: 'nks-top-action', titulo: 'Top acción · NekoStream', ref: 'nks-cat:action' },
+      { id: 'nks-top-adventure', titulo: 'Top aventuras · NekoStream', ref: 'nks-cat:adventure' },
+      { id: 'nks-top-comedy', titulo: 'Top comedia · NekoStream', ref: 'nks-cat:comedy' },
+      { id: 'nks-top-drama', titulo: 'Top drama · NekoStream', ref: 'nks-cat:drama' },
+      { id: 'nks-top-fantasy', titulo: 'Top fantasía · NekoStream', ref: 'nks-cat:fantasy' },
+      { id: 'nks-top-horror', titulo: 'Top terror · NekoStream', ref: 'nks-cat:horror' },
+      { id: 'nks-top-isekai', titulo: 'Top isekai · NekoStream', ref: 'nks-cat:isekai' },
+      { id: 'nks-top-mecha', titulo: 'Top mecha · NekoStream', ref: 'nks-cat:mecha' },
+      { id: 'nks-top-mystery', titulo: 'Top misterio · NekoStream', ref: 'nks-cat:mystery' },
+      { id: 'nks-top-slice-of-life', titulo: 'Top vida cotidiana · NekoStream', ref: 'nks-cat:slice-of-life' },
+      { id: 'nks-top-sports', titulo: 'Top deportes · NekoStream', ref: 'nks-cat:sports' },
+      { id: 'nks-top-thriller', titulo: 'Top suspense · NekoStream', ref: 'nks-cat:thriller' },
+      { id: 'nks-top-school', titulo: 'Top escolar · NekoStream', ref: 'nks-cat:school' },
+      { id: 'nks-top-shounen', titulo: 'Top shounen · NekoStream', ref: 'nks-cat:shounen' },
+      { id: 'nks-top-shoujo', titulo: 'Top shoujo · NekoStream', ref: 'nks-cat:shoujo' },
+      { id: 'nks-top-seinen', titulo: 'Top seinen · NekoStream', ref: 'nks-cat:seinen' },
+      { id: 'nks-top-josei', titulo: 'Top josei · NekoStream', ref: 'nks-cat:josei' },
+      { id: 'nks-top-ecchi', titulo: 'Top ecchi · NekoStream', ref: 'nks-cat:ecchi' },
+      { id: 'nks-top-harem', titulo: 'Top harem · NekoStream', ref: 'nks-cat:harem' },
+      { id: 'nks-top-music', titulo: 'Top música · NekoStream', ref: 'nks-cat:music' },
+      { id: 'nks-top-historical', titulo: 'Top histórico · NekoStream', ref: 'nks-cat:historical' },
+      { id: 'nks-top-samurai', titulo: 'Top samuráis · NekoStream', ref: 'nks-cat:samurai' },
+      { id: 'nks-top-military', titulo: 'Top militar · NekoStream', ref: 'nks-cat:military' },
+      { id: 'nks-top-parody', titulo: 'Top parodia · NekoStream', ref: 'nks-cat:parody' },
+      { id: 'nks-top-magic', titulo: 'Top magia · NekoStream', ref: 'nks-cat:magic' },
+      { id: 'nks-top-martial-arts', titulo: 'Top artes marciales · NekoStream', ref: 'nks-cat:martial-arts' },
+      { id: 'nks-top-super-power', titulo: 'Top superpoderes · NekoStream', ref: 'nks-cat:super-power' },
+      { id: 'nks-top-mythology', titulo: 'Top mitología · NekoStream', ref: 'nks-cat:mythology' },
+      { id: 'nks-top-romance', titulo: 'Top romance · NekoStream', ref: 'nks-cat:romance' },
+      { id: 'nks-top-sci-fi', titulo: 'Top ciencia ficción · NekoStream', ref: 'nks-cat:sci-fi' },
+      { id: 'nks-top-supernatural', titulo: 'Top sobrenatural · NekoStream', ref: 'nks-cat:supernatural' },
+      { id: 'nks-top-space', titulo: 'Top espacio · NekoStream', ref: 'nks-cat:space' },
+      { id: 'nks-top-vampire', titulo: 'Top vampiros · NekoStream', ref: 'nks-cat:vampire' },
+      { id: 'nks-top-psychological', titulo: 'Top psicológico · NekoStream', ref: 'nks-cat:psychological' },
+      { id: 'nks-directorio', titulo: 'Catálogo completo (A-Z) · NekoStream', ref: 'nks-cat:directorio' }
     ];
     if (solo === true) {
       const nucleo = NUCLEO_TODAS.nks;
       if (nucleo) defs = defs.filter(function (d) { return nucleo.indexOf(d.id) >= 0; });
     }
     const filas = [];
-    for (let i = 0; i < defs.length; i += FILAS_EN_PARALELO) {
-      const lote = defs.slice(i, i + FILAS_EN_PARALELO);
+    for (let i = 0; i < defs.length; i += NKS_EN_PARALELO) {
+      const lote = defs.slice(i, i + NKS_EN_PARALELO);
       const hechas = await Promise.all(lote.map(async (def) => {
         try {
           const camino = nksCaminoDe(def.ref);
@@ -11622,9 +11853,11 @@ registrarFuente({
           /* v0.9.43: la pista puede viajar por url (vtt/srt en el
            * host declarado) o como TEXTO inline (ass convertida,
            * contrato apiVersion 25 - {lang, text, format}). */
+          /* v0.9.57: cada pista viaja con SU idioma (es-419, es-ES,
+           * es, en la traducida) para el menú de Kino. */
           streamNks.subtitles = directa.subs.map(function (x) {
-            if (x && x.text) return { lang: 'es', text: x.text, format: 'vtt' };
-            return { lang: 'es', url: x.url, format: x.format };
+            if (x && x.text) return { lang: (x && x.lang) || 'es', text: x.text, format: x.format || 'vtt' };
+            return { lang: (x && x.lang) || 'es', url: x.url, format: x.format };
           });
           log('nks resolve: ' + directa.subs.length + ' pista(s) de subtitulos en espanol al lado del stream');
         }
@@ -11644,8 +11877,8 @@ registrarFuente({
         };
         if (directa.subs && directa.subs.length) {
           streamEmb.subtitles = directa.subs.map(function (x) {
-            if (x && x.text) return { lang: 'es', text: x.text, format: 'vtt' };
-            return { lang: 'es', url: x.url, format: x.format };
+            if (x && x.text) return { lang: (x && x.lang) || 'es', text: x.text, format: x.format || 'vtt' };
+            return { lang: (x && x.lang) || 'es', url: x.url, format: x.format };
           });
         }
         log('nks resolve: embed entregado al resolutor de Kino [proveedor ' + String(directa.como || '') + ']' + (directa.subs && directa.subs.length ? ' + ' + directa.subs.length + ' pista(s) ES' : ''));
