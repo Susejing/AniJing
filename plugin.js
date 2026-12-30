@@ -1,5 +1,16 @@
 // desde AnimeAV1, MonosChinos y LataAnime, con extractores para todos sus servidores.
 // Repositorio: https://github.com/Susejing/AniJing
+// v0.9.61 «LA CASA QUE DURA»: el Monitor contó 2.5k TIMEOUT de home en
+// 7 días (423 usuarios de 537). La causa de fondo: la despensa solo
+// vivía 5 min, cada home en frío re-armaba 14 fuentes, reventaba el
+// tope de 60 peticiones de Kino y el dique pausaba 8-60 s (fuera del
+// presupuesto de 20 s). Ahora la portada sirve fresca 5 min y después
+// la de hasta 30 min REARMÁNDOSE POR DETRÁS (la respuesta sale al
+// instante); la segunda ola va en SERIE ESCALONADA (una fuente a la
+// vez con 2 s de aire, no la ráfaga que saturaba el QuickJS del
+// teléfono); la despensa de búsqueda vive 15 min; y las puertas de
+// AniFeed (noticias/emisión) y las hojas del mundo ganan campana de
+// 6-8 s: nada cuelga el screenEvent.
 // v0.9.52 «LA PACIENCIA DEL CAZADOR»: el log real de la 0.9.51 (16:35-16:41,
 // cinco series de eas) sentenció el mapa completo de EstrenosAnime:
 // TODAS las puertas ajax están muertas en el sitio real (list?id= 404,
@@ -1712,7 +1723,7 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.60';
+const VERSION = '0.9.61';
 // 0.9.55 «EL CANDADO VIVO»: la verificación vale ~24 h y se re-chequea con la bóveda de Kino (vault). Quien sale del grupo de Telegram queda fuera en máximo un día.
 // 0.9.56 «EL ESPAÑOL PRIMERO» + «EL CATÁLOGO COMPLETO»: NekoStream caza el español como su propio player (el mp4 sin pistas ES ya no sale a la carrera, espera a los demás proveedores y la despensa madura con una segunda pasada) y estrena todas las secciones del home del sitio: Los más esperados, Top películas de temporada/todos los tiempos, Top animes, últimos lanzamientos y los tops temáticos de 30 días.
 // 0.9.60 «LA PROPINA»: botón «Donar» en el Inicio, bajo la vitrina,
@@ -12054,7 +12065,7 @@ async function search(query) {
   try {
     const gb = kino.storage.get(llaveBus);
     const gItems = gb && Array.isArray(gb.filas) ? gb.filas.filter(it => it && typeof it.ref === 'string') : null;
-    if (gb && gb.t && gItems && gItems.length && Date.now() - gb.t < 5 * 60 * 1000) {
+    if (gb && gb.t && gItems && gItems.length && Date.now() - gb.t < 15 * 60 * 1000) {
       log('búsqueda «' + q + '»: servida de la despensa (' + gItems.length + ' items)');
       return gItems.slice(0, MAX_ITEMS);
     }
@@ -12199,6 +12210,17 @@ function casaDe() {
       }
     }
     if (g && Date.now() - g.t < 5 * 60 * 1000) return g.filas;
+    /* v0.9.61 «LA CASA QUE DURA»: la despensa solo vivía 5 min, así
+     * que cada home en frío re-armaba 14 fuentes, revienta el tope de
+     * 60 peticiones de Kino y el dique pausaba 8-60 s: el Monitor
+     * contó 2.5k TIMEOUT de home en 7 días (423 usuarios). Una portada
+     * no es urgente: sirve la de hasta 30 min y rearma POR DETRÁS. */
+    if (g && Date.now() - g.t < 30 * 60 * 1000) {
+      log('home: despensa de hace ' + Math.round((Date.now() - g.t) / 60000) + ' min (vive 30), rearmando por detrás');
+      const p2 = homeUnaVezFondo();
+      p2.then(function () {}, function () {});
+      return g.filas;
+    }
   } catch (eC) {}
   return null;
 }
@@ -12236,7 +12258,7 @@ function casaGuarda(filas, vida) {
       /* v0.9.0: la casa con tardonas se guarda con vida corta (3 min,
        * como la bodega del incompleto) para que la próxima apertura
        * las traiga en vez de servir el retrato mordido 5 minutos. */
-      kino.storage.set('ajCasa:' + VERSION, { t: Date.now(), filas: filas, vida: vida || 600000, llave: VERSION });
+      kino.storage.set('ajCasa:' + VERSION, { t: Date.now(), filas: filas, vida: vida || 1800000, llave: VERSION });
       const hv = viviendasDe('ajViviendasCasa');
       if (hv.casa !== VERSION) { hv.casa = VERSION; try { kino.storage.set('ajViviendasCasa', hv); } catch (eV4) {} }
     }
@@ -12265,8 +12287,13 @@ async function home() {
   p.then(liberar, liberar);
   return p;
 }
-async function homeUnaVez() {
-  const enCasa = casaDe();
+/* v0.9.61: el rearme por detrás de la despensa de 30 min: cocina la
+ * casa SIN bloquear la respuesta del home (el home ya contestó con lo
+ * guardado; esto solo refresca para la próxima). */
+function homeUnaVezFondo() { return homeUnaVez(true); }
+
+async function homeUnaVez(saltar) {
+  const enCasa = saltar ? null : casaDe();
   if (enCasa) { log('home: servida de la despensa de casa (' + enCasa.length + ' filas)'); return enCasa; }
   const todas = Object.values(FUENTES);
   const errores = [];
@@ -12295,13 +12322,22 @@ async function homeUnaVez() {
   /* LA SEGUNDA OLA NO SE ESPERA: duerme 9 s (DESPUÉS de que el home
    * respondió y la ráfaga se apagó), pregunta a las demás y cada
    * cosecha suma a la despensa (colgadero de catch: ningún rechazo
-   * queda huérfano). */
+   * queda huérfano). v0.9.61: SERIE ESCALONADA — antes disparaba las
+   * 9 de golpe y la ráfaga de decodificaciones/parseos saturaba el
+   * QuickJS del teléfono (los tics de las campanas llegaban tarde y
+   * el Monitor contó 2.5k TIMEOUT de home): ahora UNA fuente a la
+   * vez con 2 s de aire entre cada una. */
   const olaDos = (async () => {
     try { if (kino && typeof kino.sleep === 'function') await kino.sleep(9000); } catch (eS) {}
     for (const f of segunda) {
-      f.portada(true).then((rta) => {
+      try {
+        const rta = await f.portada(true).catch(function (eP) {
+          log('ola 2 falló en ' + f.id, (eP && eP.message) || String(eP));
+          return null;
+        });
         if (rta && rta.length) casaSumaOla(f.id, filasDe(rta));
-      }).catch((eP) => { log('ola 2 falló en ' + f.id, (eP && eP.message) || String(eP)); });
+      } catch (eF2) { log('ola 2 falló en ' + f.id, (eF2 && eF2.message) || String(eF2)); }
+      try { if (kino && typeof kino.sleep === 'function') await kino.sleep(2000); } catch (eS2) {}
     }
   })();
   olaDos.catch(() => {});
@@ -13137,7 +13173,11 @@ async function traerNoticias() {
     if (typeof kino.plugins !== 'object' || !kino.plugins || typeof kino.plugins.call !== 'function') {
       return { noticias: [], noticiasError: 'provider_missing' };
     }
-    const r = await kino.plugins.call('anifeed', 'list', {});
+    /* v0.9.61 — campana de 6 s: la puerta de AniFeed colgada se
+     * comía el presupuesto del screenEvent (35 TIMEOUT en 7 días). */
+    const cam = campanaReloj(6000);
+    const r = await Promise.race([kino.plugins.call('anifeed', 'list', {}), cam.then(() => null)]);
+    if (r === null) return { noticias: [], noticiasError: 'timeout' };
     const lista = Array.isArray(r) ? r : (r && Array.isArray(r.items) ? r.items : null);
     if (!lista) return { noticias: [], noticiasError: 'bad_output' };
     return { noticias: lista.slice(0, 12), noticiasError: false };
@@ -13203,7 +13243,11 @@ async function traerEmision(dia) {
     if (typeof kino.plugins !== 'object' || !kino.plugins || typeof kino.plugins.call !== 'function') {
       return { emisionDatos: [], emisionError: 'provider_missing' };
     }
-    const r = await kino.plugins.call('anifeedCal', 'dia', { dia: dia });
+    /* v0.9.61 — campana de 6 s, igual que las noticias: la puerta de
+     * AniFeed colgada no puede tumbar la pestaña Emisión. */
+    const cam = campanaReloj(6000);
+    const r = await Promise.race([kino.plugins.call('anifeedCal', 'dia', { dia: dia }), cam.then(() => null)]);
+    if (r === null) return { emisionDatos: [], emisionError: 'timeout' };
     const lista = Array.isArray(r) ? r : (r && Array.isArray(r.items) ? r.items : null);
     if (!lista) return { emisionDatos: [], emisionError: 'bad_output' };
     return { emisionDatos: lista.slice(0, 24), emisionError: false };
@@ -13465,7 +13509,10 @@ async function cargarMundo(state, m, pagina) {
   }
   const previos = pag > 1 && state.mundoDe === m && Array.isArray(state.mundoItems) ? state.mundoItems : [];
   try {
-    const hoja = await f.hoja(def.ref, String(pag));
+    /* v0.9.61 — campana de 8 s: un DNS muerto colgaba la hoja y con
+     * ella el screenEvent entero (tope de 20 s de Kino). */
+    const cam = campanaReloj(8000);
+    const hoja = await Promise.race([f.hoja(def.ref, String(pag)), cam.then(() => { const eH = new Error('campana'); eH.code = 'campana'; throw eH; })]);
     const items = (hoja && Array.isArray(hoja.items) ? hoja.items : []).slice(0, 40).map(compactarMundo);
     const juntos = previos.concat(items).slice(0, 120);
     const next = hoja && hoja.next && items.length && juntos.length < 120 ? String(hoja.next) : null;
