@@ -1738,16 +1738,24 @@
  * pieza no está, como las piezas de MangaTrack). El resto del plugin
  * va igual: sillas, olas, despensas, campanas y el job de avisos de
  * la 0.9.30 intactos. */
-const VERSION = '0.9.64';
+const VERSION = '0.9.65';
+// 0.9.65 «EL TIRO RÁPIDO»: el Registro confesó resolves de 59,7 s y 54,1 s
+// (Code Geass y Even the Student Council): la caza quemaba UNO A UNO los
+// proveedores muertos (502s y timeouts de 12 s) cuando el español ya había
+// llegado a los 12 s. Copias de las jugadas del player del sitio: (1) PROBE
+// en PARALELO (POST {probe:true} → {available}, la ronda de findServers)
+// antes del bucle: solo se habla con los vivos, ≤9 s toda la ronda; (2)
+// ENTREGA INMEDIATA: un hls/dash con español propio sale YA (el chooseStream
+// del sitio), sin esperar el final de la caza; (3) tope de caza de 50 s → 36 s.
 // 0.9.64 «LA NUBE Y LA PUERTA»: dos curas del teléfono. (1) Los géneros
 // de Explorar ya no amontonan fichas altas una bajo la otra: son CHIPS
 // compactos en un Row que wrapea (align center, hasta 12 en el mosaico
-// del home y TODAS las 44 de Katanime en el tab Explorar). (2) NekoStream
+// del home y TODAS las 18 de Katanime en el tab Explorar). (2) NekoStream
 // dejó de reproducir: el sitio renovó su player y la lista data-providers
 // del HTML quedó vieja; el player nuevo consulta GET {endpoint}/providers
 // y solo habla con los vivos. El plugin hace lo mismo (la puerta manda,
 // el fijado data-episode-provider va primero, comillas dobles o simples,
-// timeout 12 s por intento y tope de reloj de 50 s, y los {error, reason}
+// timeout 12 s por intento y tope de reloj, y los {error, reason}
 // del sitio viajan al Registro).
 // 0.9.63 «EL SEGUNDO VECINO»: cura del bicho de la 0.9.62: homeSection
 // viajaba DOS veces en los export (la declaración y la lista del final)
@@ -11111,6 +11119,35 @@ async function nksProveedoresActivos(endpoint) {
   return null;
 }
 
+/* v0.9.65 «EL TIRO RÁPIDO»: la ronda de sondeo del sitio (findServers
+ * del player.js): POST {id, episode, audio, provider, probe:true} →
+ * {available} EN PARALELO por todos los proveedores; devuelve solo
+ * los que confesaron available. El Registro del teléfono sentenció
+ * el problema: los proveedores muertos (502) y los que no contestan
+ * quemaban 12 s CADA UNO en el bucle secuencial (resolve de 59,7 s en
+ * Code Geass). Un proveedor que no contesta el sondeo en 9 s tampoco
+ * contestaría el POST de verdad. */
+async function nksProbarProveedores(endpoint, vidId, vidEp, nombres) {
+  const vivos = [];
+  const ronda = await Promise.all(nombres.map(async function (p) {
+    try {
+      const r = await traer(BASE_NKS + endpoint, {
+        json: { id: vidId, episode: vidEp, audio: 'sub', provider: p, probe: true },
+        headers: { Referer: BASE_NKS + '/es/reproductor/' + vidId + '/' + vidEp },
+        timeoutMs: 9000,
+        cuerpoSiempre: true
+      });
+      let j = null;
+      try { j = JSON.parse(String(r.text || '')); } catch (eJ) {}
+      return !!(r && r.ok && j && typeof j === 'object' && j.available) ? p : null;
+    } catch (e) {
+      return null;
+    }
+  }));
+  for (let i = 0; i < ronda.length; i++) if (ronda[i]) vivos.push(ronda[i]);
+  return vivos;
+}
+
 /* v0.9.40 «MP4 PRIMERO»: el telefono confeso el fallo de la 0.9.39 -
  * el m3u8 del sitio es un MASTER y sus variantes viven en
  * /resource/<hash> SIN extension .m3u8: la sonda confundio la
@@ -11599,15 +11636,33 @@ async function nksApiPlay(id, num) {
    * de RESPALDO y solo se entrega si NINGUN proveedor trajo mp4.
    * Si un server no abre se salta con skip_servers, como el player
    * del sitio. */
+  /* v0.9.65 «EL TIRO RÁPIDO»: sondeo PARALELO antes del bucle (la
+   * jugada de findServers del sitio): una ronda de ≤9 s para TODOS,
+   * no 12 s por cada muerto (el Registro confesó resolve de 59,7 s
+   * quemando 502s y timeouts uno a uno). El bucle solo habla con
+   * los vivos; si la puerta del probe no dice nada útil, la lista
+   * entera conserva la palabra. */
+  let ordenVivos = orden;
+  if (orden.length > 2) {
+    const dispuestos = await nksProbarProveedores(endpoint, vidId, vidEp, orden);
+    if (dispuestos.length) {
+      ordenVivos = orden.filter(function (p) { return dispuestos.indexOf(p) >= 0; });
+      log('nks probe en paralelo: ' + dispuestos.length + '/' + orden.length + ' disponible(s) [' + dispuestos.join(',') + ']');
+    } else {
+      log('nks probe en paralelo: nadie confesó disponible, sigo con la lista entera');
+    }
+  }
   let intentos = 0;
   let respaldo = null;
   /* v0.9.64: el player del sitio nuevo espera hasta 65 s por
    * proveedor (requestStream con AbortSignal.timeout(65000)); el
    * POST puede tardar MÁS que los 8 s de antes cuando el server
-   * despierta. Timeout por intento a 12 s y un TOPE DE RELOJ de 50 s
-   * para todo el bucle (Kino da ~75 s al resolve: queda aire para
-   * la despensa y la captura de respaldo). */
-  const topeReloj = Date.now() + 50000;
+   * despierta. Timeout por intento a 12 s.
+   * v0.9.65: el TOPE baja de 50 s a 36 s: con el probe paralelo ya
+   * no hay muertos que quemar, y la entrega inmediata del español
+   * corta la caza en cuanto aparece (Kino da ~75 s al resolve:
+   * queda aire para la despensa final y la captura de respaldo). */
+  const topeReloj = Date.now() + 36000;
   /* v0.9.56: el mp4 que abrió sin español espera su turno
    * (garantizado) y la despensa ya consultada no se re-pregunta
    * por cada proveedor (despensaYa). */
@@ -11629,8 +11684,8 @@ async function nksApiPlay(id, num) {
   /* v0.9.57: hasta 14 intentos (el sitio tiene 14 proveedores y
    * elige el que trae espanol - con garantizado en la mano ya no
    * hay prisa por volver). */
-  for (let i = 0; i < orden.length && intentos < 14 && Date.now() < topeReloj; i++) {
-    const proveedor = orden[i];
+  for (let i = 0; i < ordenVivos.length && intentos < 14 && Date.now() < topeReloj; i++) {
+    const proveedor = ordenVivos[i];
     const saltos = [];
     for (let vuelta = 0; vuelta < 3 && intentos < 14 && Date.now() < topeReloj; vuelta++) {
       intentos++;
@@ -11732,12 +11787,14 @@ async function nksApiPlay(id, num) {
         }
       } else if (!respaldo) {
         if (await nksVideoSirve(url, tipo || '', proveedor, server)) {
-          /* v0.9.56: un hls con español propio GANA al mp4
-           * garantizado sin español - es el chooseStream del
-           * sitio: la fuente se elige por su pista española. */
-          if (garantizado && (subsEs.length || spanishHls)) {
+          /* v0.9.65 «ENTREGA INMEDIATA»: un hls/dash con español
+           * propio sale YA, haya o no garantizado detrás - es el
+           * chooseStream del sitio, y el Registro lo pidió: el
+           * español de anikoto llegó a los 12 s y la entrega
+           * esperó hasta los 58 por recorrer proveedores muertos. */
+          if (subsEs.length || spanishHls) {
             const subsHls = await nksSubsVerificadas(subsEs.slice(0, 3));
-            log('nks via directa: ' + (tipo || 'hls') + ' con SUBTITULOS EN ESPANOL [proveedor ' + proveedor + (server ? ', ' + server : '') + '] gana al mp4 sin español' + (subsHls.length ? ' + ' + subsHls.length + ' pista(s) ES' : ' (spanishHls, el español va adentro)'));
+            log('nks via directa: ' + (tipo || 'hls') + ' con SUBTITULOS EN ESPANOL [proveedor ' + proveedor + (server ? ', ' + server : '') + '] - ENTREGA INMEDIATA' + (subsHls.length ? ' + ' + subsHls.length + ' pista(s) ES' : ' (spanishHls, el espanol va adentro)'));
             return { url: url, tipo: tipo || 'hls', como: proveedor, subs: subsHls };
           }
           respaldo = { url: url, tipo: tipo || 'hls', como: proveedor, server: server, subsEs: subsEs, spanishHls: spanishHls };
@@ -11746,6 +11803,18 @@ async function nksApiPlay(id, num) {
           break;
         }
       } else {
+        /* v0.9.65: con respaldo en la mano, un hls/dash CON español
+         * TOMA EL RELEVO YA (verificado y entregado) - antes iba a
+         * la lista de candidatos a esperar el final del bucle. */
+        if (subsEs.length || spanishHls) {
+          if (await nksVideoSirve(url, tipo || '', proveedor, server)) {
+            const subsHls = await nksSubsVerificadas(subsEs.slice(0, 3));
+            log('nks via directa: ' + (tipo || 'hls') + ' con SUBTITULOS EN ESPANOL [proveedor ' + proveedor + (server ? ', ' + server : '') + '] toma el relevo YA (entrega inmediata)' + (subsHls.length ? ' + ' + subsHls.length + ' pista(s) ES' : ' (spanishHls, el espanol va adentro)'));
+            return { url: url, tipo: tipo || 'hls', como: proveedor, subs: subsHls };
+          }
+          confesiones.push((server ? server : proveedor) + ' con subs no abre');
+          break;
+        }
         candidatos.push({ url: url, tipo: tipo || 'hls', como: proveedor, server: server, subsEs: subsEs, spanishHls: spanishHls });
         confesiones.push(proveedor + ' ' + (tipo || 'hls') + ' (ya hay respaldo)');
         break;
