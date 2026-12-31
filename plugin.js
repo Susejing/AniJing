@@ -1738,7 +1738,12 @@
  * pieza no está, como las piezas de MangaTrack). El resto del plugin
  * va igual: sillas, olas, despensas, campanas y el job de avisos de
  * la 0.9.30 intactos. */
-const VERSION = '0.9.62';
+const VERSION = '0.9.63';
+// 0.9.63 «EL SEGUNDO VECINO»: cura del bicho de la 0.9.62: homeSection
+// viajaba DOS veces en los export (la declaración y la lista del final)
+// y el teléfono, que carga el plugin como módulo de verdad, se quedaba
+// en «duplicate exported name 'homeSection'» sin cargar NADA. La lista
+// del final ya no lo repite; las piezas del Inicio quedan intactas.
 // 0.9.55 «EL CANDADO VIVO»: la verificación vale ~24 h y se re-chequea con la bóveda de Kino (vault). Quien sale del grupo de Telegram queda fuera en máximo un día.
 // 0.9.56 «EL ESPAÑOL PRIMERO» + «EL CATÁLOGO COMPLETO»: NekoStream caza el español como su propio player (el mp4 sin pistas ES ya no sale a la carrera, espera a los demás proveedores y la despensa madura con una segunda pasada) y estrena todas las secciones del home del sitio: Los más esperados, Top películas de temporada/todos los tiempos, Top animes, últimos lanzamientos y los tops temáticos de 30 días.
 // 0.9.60 «LA PROPINA»: botón «Donar» en el Inicio, bajo la vitrina,
@@ -15300,4 +15305,4 @@ export async function homeSection(ctx) {
   return null;
 }
 
-export { search, home, browse, episodes, details, resolve, screen, screenEvent, image, action, job, trailer, widget, playerSlot, playerSlotAction, proto_resolver_resolve, homeSection };
+export { search, home, browse, episodes, details, resolve, screen, screenEvent, image, action, job, trailer, widget, playerSlot, playerSlotAction, proto_resolver_resolve };
