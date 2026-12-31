@@ -1723,7 +1723,22 @@
  * server con skip_servers y reintenta, proveedor por proveedor — se
  * devuelve SOLO un video que de verdad abre, con la sonda
  * «nks video [proveedor · server]: estado · ABIERTO» en el Registro. */
-const VERSION = '0.9.61';
+/* v0.9.62 «EL VECINO DEL ANIME»: la ola C llega a AniJing — secciones
+ * y portada propias en el Inicio del teléfono de Kino 1.2.0
+ * (homeSections, apiVersion 44 por enhancements sobre la base 28: un
+ * Kino viejo lo ignora y sigue igual). Cuatro piezas al estilo de la
+ * vitrina que la persona ya aprobó en MangaTrack 0.9.x (mat del tema
+ * + banda del título): «Sigue viendo» (el riel de ajSigue, sin red),
+ * «Populares de anime» y «Novedades de anime» (primero la despensa de
+ * casa; si está fría, Katanime en una llamada corta; su cosecha
+ * guarda 6 h en ajHs:pop/nov) y la portada «Tu anime de hoy» (lo
+ * fresco de ajSigue o, si no, un popular del día). Toque de tarjeta:
+ * go.title con las cuatro señas (la ficha de siempre, sin despertar
+ * la pantalla). Sin verificación de Telegram viva: null honesto (la
+ * pieza no está, como las piezas de MangaTrack). El resto del plugin
+ * va igual: sillas, olas, despensas, campanas y el job de avisos de
+ * la 0.9.30 intactos. */
+const VERSION = '0.9.62';
 // 0.9.55 «EL CANDADO VIVO»: la verificación vale ~24 h y se re-chequea con la bóveda de Kino (vault). Quien sale del grupo de Telegram queda fuera en máximo un día.
 // 0.9.56 «EL ESPAÑOL PRIMERO» + «EL CATÁLOGO COMPLETO»: NekoStream caza el español como su propio player (el mp4 sin pistas ES ya no sale a la carrera, espera a los demás proveedores y la despensa madura con una segunda pasada) y estrena todas las secciones del home del sitio: Los más esperados, Top películas de temporada/todos los tiempos, Top animes, últimos lanzamientos y los tops temáticos de 30 días.
 // 0.9.60 «LA PROPINA»: botón «Donar» en el Inicio, bajo la vitrina,
@@ -15019,4 +15034,270 @@ function playerSlotAction(p) {
   }
 }
 
-export { search, home, browse, episodes, details, resolve, screen, screenEvent, image, action, job, trailer, widget, playerSlot, playerSlotAction, proto_resolver_resolve };
+/* ---------- v0.9.62 «EL VECINO DEL ANIME»: las piezas del Inicio ----------
+ * homeSections (Kino 1.2.0, enhancements["44"]): la ola C que la
+ * persona pidió. Cuatro piezas dibujadas al estilo de la vitrina de
+ * MangaTrack 0.9.x (el mat del tema + la banda del título), con el
+ * toque a la FICHA de siempre (go.title con las cuatro señas: ni
+ * despertar la pantalla, ni go.plugin — que el Inicio no deja).
+ * Todo nulo honesto: sin verificación de Telegram viva la pieza no
+ * está, y sin nada que contar tampoco (re-pregunta en 1 h). */
+
+// El póster de una tarjeta de pieza: string http, o el handle del
+// muro de IvAnime; las de jara viajan con su Referer (el muro de la
+// 0.9.48 también aquí). Sin póster útil: null (la pieza es de
+// portadas).
+function ajHsPoster(it) {
+  const ref = String((it && it.ref) || '');
+  const p = it && it.poster;
+  if (typeof p === 'string' && /^https?:\/\//.test(p)) {
+    const o = { url: p };
+    if (ref.indexOf('jara:') === 0) o.headers = { Referer: jaraBaseDe() + '/', 'User-Agent': UA };
+    return o;
+  }
+  if (p && typeof p === 'object' && p.source === 'plugin' &&
+      typeof p.handle === 'string' && p.handle.indexOf('https://ivanime.buzz/') === 0) {
+    return { url: p.handle, headers: { Referer: 'https://ivanime.buzz/', 'User-Agent': UA } };
+  }
+  return null;
+}
+
+// El id del go.title del Inicio solo acepta A-Z a-z 0-9 . _ ~ - (el
+// contrato del tap lo exige); el ref viaja aparte y conserva sus
+// dos puntos de fuente. «sig-kta:tensura» → «sig-kta-tensura».
+function ajHsIdLimpio(s) {
+  return String(s).replace(/[^A-Za-z0-9._~-]/g, '-');
+}
+
+// La tarjeta de las piezas: mat primaryContainer (Column 120 con la
+// portada) + banda del título en surfaceVariant — la firma de dos
+// tonos que la persona aprobó en MangaTrack. La insignia (EP N) y el
+// número del Top 10 viven donde siempre.
+function ajHsTarjeta(it, numero, marca) {
+  const ref = String((it && it.ref) || '');
+  const titulo = String((it && it.title) || '').trim();
+  if (!ref || !titulo) return null;
+  const po = ajHsPoster(it);
+  if (!po) return null;
+  const img = { type: 'Image', url: po.url, aspect: '2:3', fit: 'cover', focus: 'top',
+    radius: 'medium', alt: titulo, altEn: titulo,
+    fallback: { type: 'Icon', name: 'movie', color: 'muted' } };
+  if (po.headers) img.headers = po.headers;
+  const tapa = numero
+    ? { type: 'Stack', children: [img,
+        { type: 'Text', text: String(numero), textEn: String(numero),
+          style: 'hero', bold: true, color: 'primary',
+          positioned: { left: 6, bottom: 6 } }] }
+    : img;
+  const card = { type: 'Card', flush: true, borderRadius: 'large',
+    background: 'primaryContainer',
+    onTap: { go: { title: { ref: ref, kind: it.kind === 'movie' ? 'movie' : 'series',
+      id: ajHsIdLimpio(String((it && it.id) || ref)), title: titulo } } },
+    children: [
+      { type: 'Column', width: 120, padding: { x: 4, top: 4 }, children: [tapa] },
+      { type: 'Column', width: 120, background: 'surfaceVariant',
+        padding: { x: 8, top: 4, bottom: 8 },
+        children: [{ type: 'Text', text: titulo.slice(0, 60), textEn: titulo.slice(0, 60),
+          style: 'h5', bold: true, maxLines: 2 }] } ] };
+  const label = String(marca || (it && it.label) || '').slice(0, 12);
+  if (label) card.badge = { text: label, textEn: label };
+  return card;
+}
+
+// El riel horizontal de una pieza: 10 como tope, dedup por ref.
+function ajHsRiel(items, tipo) {
+  const cards = [];
+  const vistos = {};
+  for (let i = 0; i < items.length && cards.length < 10; i++) {
+    const it = items[i];
+    const k = String((it && it.ref) || '');
+    if (!k || vistos[k]) continue;
+    const c = ajHsTarjeta(it, tipo === 'numero' ? cards.length + 1 : 0,
+      tipo === 'nuevo' ? 'NUEVO' : '');
+    if (!c) continue;
+    vistos[k] = 1;
+    cards.push(c);
+  }
+  if (!cards.length) return null;
+  return { type: 'SingleChildScrollView', direction: 'horizontal',
+    children: [{ type: 'Row', padding: { x: 16 }, gap: 12,
+      crossAxisAlignment: 'start', children: cards }] };
+}
+
+// «Sigue viendo»: el riel de lo anotado (ajSigue/ajTitulos), sin red,
+// con su chip de episodio como insignia.
+function ajHsSigue() {
+  const items = siguesPantalla().map(function (s) {
+    const it = { id: String(s.id || s.ref || ''), ref: String(s.ref || ''),
+      kind: 'series', title: String(s.title || '').slice(0, 120) };
+    const ep = Array.isArray(s.badges) && s.badges.length ? String(s.badges[0]).slice(0, 10) : '';
+    if (ep) it.label = ep;
+    if (s.poster) it.poster = s.poster;
+    return it;
+  });
+  if (!items.length) return null;
+  const root = ajHsRiel(items, 'poster');
+  return root ? { ttlMinutes: 30, root: root } : null;
+}
+
+// La despensa de casa VIEJA (sin exigir frescura): lo que el home ya
+// armó alguna vez sirve para pintar sin red.
+function ajHsFilas() {
+  try {
+    const filas = casaDeVieja();
+    return Array.isArray(filas) ? filas : [];
+  } catch (e) { return []; }
+}
+function ajHsFilaDe(filas, re) {
+  let mejor = null;
+  for (let i = 0; i < filas.length; i++) {
+    const f = filas[i];
+    if (!f || !Array.isArray(f.items) || !f.items.length) continue;
+    if (re && !re.test(String(f.title || '') + ' ' + String(f.id || ''))) continue;
+    if (!mejor || f.items.length > mejor.items.length) mejor = f;
+  }
+  return mejor;
+}
+function ajHsFilaPopular(filas) {
+  const conNombre = ajHsFilaDe(filas, /popular|top|gustado|visto|más/i);
+  return conNombre || ajHsFilaDe(filas, null);
+}
+function ajHsFilaNovedades(filas) {
+  return ajHsFilaDe(filas, /último|última|novedad|latest|reciente|agregado|emisión/i);
+}
+
+// La cosecha corta de Katanime para el día en que la despensa nació
+// fría (UNA llamada de 4,5 s — el techo de homeSection son 8 s).
+async function ajHsKta(camino) {
+  try {
+    const r = await traer(ktaAbsoluta(camino),
+      { headers: { Referer: BASE_KTA + '/' }, timeoutMs: 4500 });
+    if (!r || !r.ok) return [];
+    return ktaTarjetas(r.text).slice(0, 12);
+  } catch (e) {
+    log('homeSection kta: ' + ((e && e.message) || e));
+    return [];
+  }
+}
+
+// El riel propio de la pieza (patrón MangaTrack): la cosecha vive 6 h
+// en el almacén y la pieza pinta sin red el resto del día.
+function ajHsLee(clave) {
+  try {
+    const o = JSON.parse(kino.storage.get(clave) || 'null');
+    if (!o || !Array.isArray(o.items) || !o.items.length) return null;
+    if (!o.t || Date.now() - o.t >= 6 * 60 * 60 * 1000) return null;
+    return o.items;
+  } catch (e) { return null; }
+}
+function ajHsGuarda(clave, items) {
+  try {
+    kino.storage.set(clave, JSON.stringify({ t: Date.now(), items: items.slice(0, 12) }));
+  } catch (e) { /* almacen lleno: la pieza vive de la despensa */ }
+}
+async function ajHsConCache(clave, camino) {
+  const g = ajHsLee(clave);
+  if (g) return g;
+  const items = await ajHsKta(camino);
+  if (items.length) ajHsGuarda(clave, items);
+  return items;
+}
+
+// «Populares de anime»: la fila popular de la despensa (la más
+// surtida si ninguna trae nombre), o el directorio de Katanime; el
+// Top 10 numerado del podio de siempre.
+async function ajHsPopulares() {
+  let items = null;
+  const fila = ajHsFilaPopular(ajHsFilas());
+  if (fila) items = fila.items.slice(0, 12);
+  if (!items || !items.length) items = await ajHsConCache('ajHs:pop', '/animes?page=1');
+  if (!items || !items.length) return null;
+  const root = ajHsRiel(items, 'numero');
+  return root ? { ttlMinutes: 180, root: root } : null;
+}
+
+// «Novedades de anime»: la fila de últimos de la despensa, o los
+// últimos agregados de Katanime, con su insignia NUEVO.
+async function ajHsNovedades() {
+  let items = null;
+  const fila = ajHsFilaNovedades(ajHsFilas());
+  if (fila) items = fila.items.slice(0, 12);
+  if (!items || !items.length) items = await ajHsConCache('ajHs:nov', '/');
+  if (!items || !items.length) return null;
+  const root = ajHsRiel(items, 'nuevo');
+  return root ? { ttlMinutes: 180, root: root } : null;
+}
+
+// La portada «Tu anime de hoy»: lo fresco de ajSigue (Sigue viendo)
+// o, si no, un popular del día (rota con el día — mañana otro).
+function ajHsPortada() {
+  let it = null;
+  let modo = '';
+  const sigues = siguesPantalla();
+  if (sigues.length) {
+    const s = sigues[0];
+    const ep = Array.isArray(s.badges) && s.badges.length ? String(s.badges[0]).slice(0, 10) : '';
+    it = { id: String(s.id || s.ref || ''), ref: String(s.ref || ''),
+      kind: 'series', title: String(s.title || '').slice(0, 120), poster: s.poster };
+    if (ep) it.label = ep;
+    modo = 'sigue';
+  } else {
+    const fila = ajHsFilaPopular(ajHsFilas());
+    let items = fila ? fila.items : (ajHsLee('ajHs:pop') || []);
+    items = (Array.isArray(items) ? items : []).filter(function (x) { return ajHsPoster(x); });
+    if (items.length) {
+      it = items[Math.floor(Date.now() / 86400000) % items.length];
+      modo = 'popular';
+    }
+  }
+  if (!it) return null;
+  const po = ajHsPoster(it);
+  if (!po) return null;
+  const img = { type: 'Image', url: po.url, aspect: '16:9', fit: 'cover', focus: 'top',
+    alt: String(it.title), altEn: String(it.title),
+    fallback: { type: 'Icon', name: 'movie', color: 'muted' } };
+  if (po.headers) img.headers = po.headers;
+  const etiqueta = modo === 'sigue'
+    ? { text: 'Sigue viendo', textEn: 'Keep watching' }
+    : { text: 'Lo más popular ahora', textEn: 'Popular right now' };
+  const sub = modo === 'sigue'
+    ? (it.label ? it.label + ' · ' : '') + 'Toca para seguir donde quedaste'
+    : 'Toca para ver la serie';
+  const subEn = modo === 'sigue'
+    ? (it.label ? it.label + ' · ' : '') + 'Tap to pick up where you left off'
+    : 'Tap to open the series';
+  const root = { type: 'Card', flush: true, borderRadius: 'large',
+    background: 'primaryContainer',
+    onTap: { go: { title: { ref: String(it.ref), kind: it.kind === 'movie' ? 'movie' : 'series',
+      id: ajHsIdLimpio(String(it.id || it.ref)), title: String(it.title) } } },
+    children: [img, { type: 'Column', gap: 4, padding: { x: 12, top: 8, bottom: 12 },
+      children: [
+        { type: 'Text', text: etiqueta.text, textEn: etiqueta.textEn,
+          style: 'caption', bold: true, color: 'primary' },
+        { type: 'Text', text: String(it.title).slice(0, 80), textEn: String(it.title).slice(0, 80),
+          style: 'h3', bold: true, maxLines: 2 },
+        { type: 'Text', text: sub, textEn: subEn, style: 'caption', color: 'muted', maxLines: 1 },
+      ] }] };
+  return { ttlMinutes: 240, root: root };
+}
+
+export async function homeSection(ctx) {
+  await null;
+  const c = (ctx && typeof ctx === 'object') ? ctx : {};
+  const id = String(c.id || '');
+  try {
+    // Sin verificación viva la pieza no está (aquí no hay bóveda:
+    // kino.vault rechaza en estas llamadas). Al reabrir AniJing la
+    // verificación se refresca y las piezas vuelven.
+    if (!sjTgOk()) return null;
+    if (id === 'sigue') return ajHsSigue();
+    if (id === 'populares') return await ajHsPopulares();
+    if (id === 'novedades') return await ajHsNovedades();
+    if (id === 'portada') return ajHsPortada();
+  } catch (e) {
+    log('homeSection ' + id + ': ' + ((e && e.message) || e));
+  }
+  return null;
+}
+
+export { search, home, browse, episodes, details, resolve, screen, screenEvent, image, action, job, trailer, widget, playerSlot, playerSlotAction, proto_resolver_resolve, homeSection };

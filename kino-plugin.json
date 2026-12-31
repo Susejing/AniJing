@@ -1,7 +1,7 @@
 {
   "id": "anijing",
   "name": "AniJing",
-  "version": "0.9.61",
+  "version": "0.9.62",
   "apiVersion": 28,
   "entry": "plugin.js",
   "description": "Anijing es tu espacio ideal para descubrir, explorar y disfrutar de tus animes favoritos. Accede a un amplio catálogo de contenido desde diferentes fuentes,",
@@ -486,30 +486,6 @@
     }
   ],
   "enhancements": {
-    "23": {
-      "capabilities": [
-        "playerSlot"
-      ],
-      "slot": {
-        "surfaces": [
-          "tv",
-          "phone"
-        ],
-        "elements": [
-          {
-            "id": "ajmarca",
-            "kind": "text",
-            "mode": "overlay"
-          },
-          {
-            "id": "ajintro",
-            "kind": "button",
-            "mode": "overlay"
-          }
-        ]
-      }
-    },
-    "25": {},
     "34": {},
     "35": {
       "capabilities": [
@@ -520,11 +496,57 @@
       "capabilities": [
         "trailer"
       ]
+    },
+    "44": {
+      "capabilities": [
+        "homeSections"
+      ],
+      "homeSections": [
+        {
+          "id": "sigue",
+          "title": "Sigue viendo",
+          "titleEn": "Keep watching",
+          "icon": "play",
+          "tabs": [
+            "anime",
+            "foryou"
+          ]
+        },
+        {
+          "id": "populares",
+          "title": "Populares de anime",
+          "titleEn": "Popular anime",
+          "icon": "star",
+          "tabs": [
+            "anime",
+            "foryou"
+          ]
+        },
+        {
+          "id": "novedades",
+          "title": "Novedades de anime",
+          "titleEn": "New anime",
+          "icon": "bolt",
+          "tabs": [
+            "anime"
+          ]
+        },
+        {
+          "id": "portada",
+          "title": "Tu anime de hoy",
+          "titleEn": "Your anime today",
+          "icon": "movie",
+          "kind": "cover",
+          "tabs": [
+            "anime"
+          ]
+        }
+      ]
     }
   },
   "signature": {
     "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
-    "value": "c2abb28c6f1885827dce5a5ff694c09b9ca0665fd8ab949e280630dbbc851ba156a6c71813435f8d5c648f8a11cd4a3ba8dc03d09482b58741ba887c6d1d2903"
+    "value": "858d13ffa84120b0b4bb8e13554f2acfa59f288c01e1170b989f79ddff4a5efb6e474d7f02e6ea7868959c15f250066d31e84041062db5a5a75d9610fcd47a0d"
   },
   "jobs": [
     {
