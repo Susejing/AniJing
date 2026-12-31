@@ -1738,7 +1738,19 @@
  * pieza no está, como las piezas de MangaTrack). El resto del plugin
  * va igual: sillas, olas, despensas, campanas y el job de avisos de
  * la 0.9.30 intactos. */
-const VERSION = '0.9.66';
+const VERSION = '0.9.67';
+// 0.9.67 «EL SALUDO EN VACÍO»: DAN DA DAN S3 tardó 69 s en confesar
+// «no hay video» (contador hasta 50-60 s y error al final). El episodio
+// estaba MUERTO en el sitio: los 12 proveedores 502/sin_video y el
+// reproductor web de NekoStream también registró /api/play/failed. La
+// cura: (1) la sonda del sitio también confiesa CUÁNTOS contestaron:
+// «0 disponibles» con ≥3 respuestas (502/404) del sitio es PROBADO -
+// el reproductor web usa el MISMO sondeo (findServers) y tampoco
+// encuentra nada - así que el veredicto sale YA: no se caminan los 10
+// muertos uno a uno ni se queman las 2 capturas del navegador (~45 s),
+// error honesto a los ~10-12 s; (2) con timeouts sin respuestas
+// (dique de Kino) NO se confía el cero: la lista entera y las capturas
+// conservan la palabra. 69 s de fallo → ~12 s con aviso claro.
 // 0.9.66 «LA PISTOLA»: el teléfono siguió confesando esperas de 24-29 s
 // (DARK MACHINE, School Babysitters) con la 0.9.65 ya puesta: el sondeo
 // paralelo había bajado la caza de 60 s a 32 s PERO se disparaba ANTES
@@ -11141,8 +11153,14 @@ async function nksProveedoresActivos(endpoint) {
  * quemaban 12 s CADA UNO en el bucle secuencial (resolve de 59,7 s en
  * Code Geass). Un proveedor que no contesta el sondeo en 9 s tampoco
  * contestaría el POST de verdad. */
+/* v0.9.67 «EL SALUDO EN VACÍO»: la sonda ahora también confiesa CUÁNTOS
+ * contestaron: «0 disponibles» dicho por 10 timeouts NO es lo mismo
+ * que «0 disponibles» con 8 respuestas (502/404) del sitio. Solo lo
+ * segundo prueba que el episodio está MUERTO también para el
+ * reproductor web del sitio (findServers es su mismo sondeo). */
 async function nksProbarProveedores(endpoint, vidId, vidEp, nombres) {
   const vivos = [];
+  let contestaron = 0;
   const ronda = await Promise.all(nombres.map(async function (p) {
     try {
       const r = await traer(BASE_NKS + endpoint, {
@@ -11151,6 +11169,10 @@ async function nksProbarProveedores(endpoint, vidId, vidEp, nombres) {
         timeoutMs: 9000,
         cuerpoSiempre: true
       });
+      /* v0.9.67: traer() NUNCA revienta (devuelve status 0 en timeout
+       * y en la pausa del dique de Kino) — solo cuenta como
+       * «respuesta del sitio» un status HTTP de verdad. */
+      if (r && (r.ok || (r.status && r.status > 0))) contestaron++;
       let j = null;
       try { j = JSON.parse(String(r.text || '')); } catch (eJ) {}
       return !!(r && r.ok && j && typeof j === 'object' && j.available) ? p : null;
@@ -11159,7 +11181,7 @@ async function nksProbarProveedores(endpoint, vidId, vidEp, nombres) {
     }
   }));
   for (let i = 0; i < ronda.length; i++) if (ronda[i]) vivos.push(ronda[i]);
-  return vivos;
+  return { disponibles: vivos, contestaron: contestaron };
 }
 
 /* v0.9.40 «MP4 PRIMERO»: el telefono confeso el fallo de la 0.9.39 -
@@ -11659,6 +11681,9 @@ async function nksApiPlay(id, num) {
   let ordenVivos = primeros.slice();
   let promesaProbe = null;
   let extendido = false;
+  /* v0.9.67: el sondeo CONFIRMÓ (con respuestas del sitio, no
+   * timeouts) que nadie del resto tiene el episodio. */
+  let probeCero = false;
   let intentos = 0;
   let respaldo = null;
   /* v0.9.64: el player del sitio nuevo espera hasta 65 s por
@@ -11699,12 +11724,24 @@ async function nksApiPlay(id, num) {
       let vivosResto = resto;
       if (promesaProbe) {
         try {
-          const disp = await promesaProbe;
-          if (disp && disp.length) {
+          const son = await promesaProbe;
+          const disp = (son && son.disponibles) || [];
+          const contestaron = (son && son.contestaron) || 0;
+          if (disp.length) {
             vivosResto = resto.filter(function (p) { return disp.indexOf(p) >= 0; });
             log('nks probe del resto: ' + disp.length + '/' + resto.length + ' disponible(s) [' + disp.join(',') + ']');
+          } else if (contestaron >= 3) {
+            /* v0.9.67 «EL SALUDO EN VACÍO»: 0 disponibles con ≥3
+             * respuestas del sitio (502/404) = el episodio está
+             * muerto TAMBIÉN para el reproductor web (findServers es
+             * su mismo sondeo): no quemo los 10 POST uno a uno ni
+             * las capturas del navegador. Sin respuestas suficientes
+             * (dique de Kino, timeouts) NO se confía: lista entera. */
+            probeCero = true;
+            vivosResto = [];
+            log('nks probe del resto: 0/' + resto.length + ' disponibles con ' + contestaron + ' respuestas del sitio — el episodio está muerto también para el reproductor del sitio, no quemo los demás');
           } else {
-            log('nks probe del resto: nadie confesó disponible, sigo con la lista entera');
+            log('nks probe del resto: nadie confesó disponible y solo ' + contestaron + ' respondieron, sigo con la lista entera');
           }
         } catch (eP) {}
       }
@@ -11995,7 +12032,7 @@ async function nksApiPlay(id, num) {
       subs: subsEmb
     };
   }
-  return { url: '', confesiones: confesiones.join(' | ') };
+  return { url: '', confesiones: confesiones.join(' | '), muerto: probeCero };
 }
 
 registrarFuente({
@@ -12166,8 +12203,9 @@ registrarFuente({
      * navegador — si /api/play responde el video sale en segundos;
      * la captura de 3 pasadas queda de respaldo si la API calle. */
     let confDirecta = '';
+    let directa = null;
     try {
-      const directa = await nksApiPlay(id, num);
+      directa = await nksApiPlay(id, num);
       if (directa && directa.url) {
         /* v0.9.37: el mime sale del type que /api/play confesó:
          * mp4 directo, manifiesto dash o manifiesto hls. */
@@ -12221,6 +12259,17 @@ registrarFuente({
     } catch (eD) {
       confDirecta = 'reventó (' + String((eD && eD.message) || eD).slice(0, 80) + ')';
       log('nks: vía directa reventó (' + String((eD && eD.message) || eD).slice(0, 120) + ')');
+    }
+    /* v0.9.67 «EL SALUDO EN VACÍO»: el sondeo del sitio CONFIRMÓ que
+     * nadie tiene el episodio (0 disponibles CON respuestas del sitio,
+     * no timeouts): el veredicto sale YA — caminar los muertos uno a
+     * uno y quemar dos capturas de navegador (~45 s) solo retrasaba el
+     * aviso honesto. El reproductor web del sitio usa el MISMO sondeo
+     * (findServers) y también se queda sin nada. */
+    if (directa && directa.muerto) {
+      throw kino.error('unavailable', 'NekoStream: episodio sin video ahora (' + (confDirecta ? confDirecta.slice(0, 140) : '0 proveedores disponibles') + ')', {
+        userMessage: 'NekoStream no tiene este episodio ahora mismo: ni su propio reproductor lo encuentra (0 proveedores con video). Prueba otro episodio o vuelve más tarde.'
+      });
     }
     if (!puedeCapturar()) {
       throw kino.error('unavailable', 'NekoStream: sin navegador oculto' + (confDirecta ? ' · directa: ' + confDirecta.slice(0, 120) : ''), {
