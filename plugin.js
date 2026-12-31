@@ -1738,7 +1738,21 @@
  * pieza no está, como las piezas de MangaTrack). El resto del plugin
  * va igual: sillas, olas, despensas, campanas y el job de avisos de
  * la 0.9.30 intactos. */
-const VERSION = '0.9.65';
+const VERSION = '0.9.66';
+// 0.9.66 «LA PISTOLA»: el teléfono siguió confesando esperas de 24-29 s
+// (DARK MACHINE, School Babysitters) con la 0.9.65 ya puesta: el sondeo
+// paralelo había bajado la caza de 60 s a 32 s PERO se disparaba ANTES
+// del primer POST y su ráfaga de 12 probes topaba el tope de 60
+// peticiones de Kino (pausa de 8 s) justo al arrancar. Tres tiros:
+// (1) el sondeo SALE del camino crítico: los DOS primeros proveedores
+// se POSTean YA (el español suele vivir en anikoto/reanime, arriba de
+// la lista) y el probe del resto arranca recién con el segundo, como
+// prometa que SOLO se espera si los primeros no entregaron; (2) la
+// DESPENSA ya no se pregunta antes del bucle (cada rama la pide
+// perezosa cuando la necesita); (3) DASH: el MPD abierto BASTA - el
+// SegmentTemplate usa URLs plantilla ($RepresentationID$...) que dan
+// 404 si se piden tal cual, y la sonda vieja botaba streams que SÍ
+// servían (animeonsen con 9 pistas ES vtt).
 // 0.9.65 «EL TIRO RÁPIDO»: el Registro confesó resolves de 59,7 s y 54,1 s
 // (Code Geass y Even the Student Council): la caza quemaba UNO A UNO los
 // proveedores muertos (502s y timeouts de 12 s) cuando el español ya había
@@ -11222,14 +11236,11 @@ async function nksVideoSirve(url, tipo, proveedor, server) {
       return true;
     }
     if (esDash) {
-      const m = /(?:media|source|href)\s*=\s*"([^"]+\.(?:m4s|mp4|ts))"/i.exec(cuerpo)
-        || /https?:\/\/[^"'\s<>]+\.m4s/i.exec(cuerpo);
-      if (m) {
-        const urlE = nksRutaRelativa(url, m[1]);
-        const rE = await traer(urlE, { maxBytes: 2048, headers: { Referer: BASE_NKS + '/' }, timeoutMs: 6000, cuerpoSiempre: true });
-        log('nks segmento [' + proveedor + (server ? ' · ' + server : '') + ']: ' + (rE.status || 'sin estado') + (rE.ok ? ' · ABIERTO' : ' · no abre') + ' · ' + urlE.slice(0, 160));
-        return !!(rE && rE.ok);
-      }
+      /* v0.9.66 «LA PISTOLA»: el manifiesto MPD abierto basta. El
+       * SegmentTemplate del sitio usa URLs PLANTILLA
+       * ($RepresentationID$-seg_$Number%08d$.m4s) que dan 404 si se
+       * piden tal cual: la sonda vieja bajaba a «segmento» y botaba
+       * streams dash que SÍ servían (animeonsen, con ES vtt). */
       return true;
     }
     return true;
@@ -11636,22 +11647,18 @@ async function nksApiPlay(id, num) {
    * de RESPALDO y solo se entrega si NINGUN proveedor trajo mp4.
    * Si un server no abre se salta con skip_servers, como el player
    * del sitio. */
-  /* v0.9.65 «EL TIRO RÁPIDO»: sondeo PARALELO antes del bucle (la
-   * jugada de findServers del sitio): una ronda de ≤9 s para TODOS,
-   * no 12 s por cada muerto (el Registro confesó resolve de 59,7 s
-   * quemando 502s y timeouts uno a uno). El bucle solo habla con
-   * los vivos; si la puerta del probe no dice nada útil, la lista
-   * entera conserva la palabra. */
-  let ordenVivos = orden;
-  if (orden.length > 2) {
-    const dispuestos = await nksProbarProveedores(endpoint, vidId, vidEp, orden);
-    if (dispuestos.length) {
-      ordenVivos = orden.filter(function (p) { return dispuestos.indexOf(p) >= 0; });
-      log('nks probe en paralelo: ' + dispuestos.length + '/' + orden.length + ' disponible(s) [' + dispuestos.join(',') + ']');
-    } else {
-      log('nks probe en paralelo: nadie confesó disponible, sigo con la lista entera');
-    }
-  }
+  /* v0.9.66 «LA PISTOLA»: el sondeo SALE del camino crítico. La 0.9.65
+   * lo disparaba ANTES del primer POST y su ráfaga de 12 probes topaba
+   * el tope de 60 peticiones de Kino (pausa de 8 s) justo al arrancar
+   * (el Registro confesó probes de 19 s). Ahora: los DOS primeros van
+   * YA sin filtro, el probe del RESTO arranca con el segundo proveedor
+   * como prometa al aire, y SOLO se espera si los primeros no
+   * entregaron (punto de extensión del bucle). */
+  const primeros = orden.slice(0, 2);
+  const resto = orden.slice(2);
+  let ordenVivos = primeros.slice();
+  let promesaProbe = null;
+  let extendido = false;
   let intentos = 0;
   let respaldo = null;
   /* v0.9.64: el player del sitio nuevo espera hasta 65 s por
@@ -11672,20 +11679,47 @@ async function nksApiPlay(id, num) {
    * traducción del sitio. */
   let pistasEn = [];
   const candidatos = [];
-  /* v0.9.57 «LA DESPENSA CALIENTE»: se pregunta ANTES del bucle:
-   * la búsqueda abierta ({pending:true}) madura DEL LADO DEL SITIO
-   * mientras los proveedores responden (el player del sitio espera
-   * hasta ~7 min; aquí la pasada final llega con la cocción
-   * empezada). */
-  try {
-    despensaYa = await nksSubsLocales(vidId, vidEp);
-    pistasEn = (despensaYa && despensaYa.en ? despensaYa.en.slice(0, 2) : []);
-  } catch (eD0) {}
+  /* v0.9.66 «LA PISTOLA»: la despensa YA NO se pregunta antes del
+   * bucle: en el caso bueno (espanol arriba) sobraba una peticion
+   * en el camino crítico. Cada rama la pide PEREZOSA cuando la
+   * necesita (despensaYa sigue de caché), y pistasEn se llena en
+   * el bucle desde las pistas EN de los proveedores y de la
+   * despensa final. */
   /* v0.9.57: hasta 14 intentos (el sitio tiene 14 proveedores y
    * elige el que trae espanol - con garantizado en la mano ya no
    * hay prisa por volver). */
-  for (let i = 0; i < ordenVivos.length && intentos < 14 && Date.now() < topeReloj; i++) {
+  for (let i = 0; intentos < 14 && Date.now() < topeReloj; i++) {
+    /* v0.9.66: punto de extension - recien al AGOTARSE los primeros
+     * (i YA PASÓ la lista corta) se espera el sondeo que vuela al
+     * aire (si arrancó) y se ensancha la lista. Los dos primeros se
+     * procesan SIEMPRE antes, sin tocar el sondeo. */
+    if (i >= ordenVivos.length) {
+      if (extendido || !resto.length) break;
+      extendido = true;
+      let vivosResto = resto;
+      if (promesaProbe) {
+        try {
+          const disp = await promesaProbe;
+          if (disp && disp.length) {
+            vivosResto = resto.filter(function (p) { return disp.indexOf(p) >= 0; });
+            log('nks probe del resto: ' + disp.length + '/' + resto.length + ' disponible(s) [' + disp.join(',') + ']');
+          } else {
+            log('nks probe del resto: nadie confesó disponible, sigo con la lista entera');
+          }
+        } catch (eP) {}
+      }
+      for (let ri = 0; ri < vivosResto.length; ri++) {
+        if (ordenVivos.indexOf(vivosResto[ri]) < 0) ordenVivos.push(vivosResto[ri]);
+      }
+      if (i >= ordenVivos.length) break;
+    }
     const proveedor = ordenVivos[i];
+    /* v0.9.66: el probe del resto arranca AQUÍ, al lado del POST del
+     * segundo proveedor, y vuela solo: el caso bueno (espanol en los
+     * dos primeros, el tipico anikoto/reanime) entrega SIN esperarlo. */
+    if (i === 1 && resto.length && !promesaProbe) {
+      promesaProbe = nksProbarProveedores(endpoint, vidId, vidEp, resto).catch(function () { return null; });
+    }
     const saltos = [];
     for (let vuelta = 0; vuelta < 3 && intentos < 14 && Date.now() < topeReloj; vuelta++) {
       intentos++;
