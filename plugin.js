@@ -1738,7 +1738,17 @@
  * pieza no está, como las piezas de MangaTrack). El resto del plugin
  * va igual: sillas, olas, despensas, campanas y el job de avisos de
  * la 0.9.30 intactos. */
-const VERSION = '0.9.63';
+const VERSION = '0.9.64';
+// 0.9.64 «LA NUBE Y LA PUERTA»: dos curas del teléfono. (1) Los géneros
+// de Explorar ya no amontonan fichas altas una bajo la otra: son CHIPS
+// compactos en un Row que wrapea (align center, hasta 12 en el mosaico
+// del home y TODAS las 44 de Katanime en el tab Explorar). (2) NekoStream
+// dejó de reproducir: el sitio renovó su player y la lista data-providers
+// del HTML quedó vieja; el player nuevo consulta GET {endpoint}/providers
+// y solo habla con los vivos. El plugin hace lo mismo (la puerta manda,
+// el fijado data-episode-provider va primero, comillas dobles o simples,
+// timeout 12 s por intento y tope de reloj de 50 s, y los {error, reason}
+// del sitio viajan al Registro).
 // 0.9.63 «EL SEGUNDO VECINO»: cura del bicho de la 0.9.62: homeSection
 // viajaba DOS veces en los export (la declaración y la lista del final)
 // y el teléfono, que carga el plugin como módulo de verdad, se quedaba
@@ -11046,9 +11056,12 @@ function nksVideoTag(html) {
   const tag = /<video\b[^>]*>/i.exec(String(html || ''));
   const attrs = {};
   if (tag) {
-    const re = /data-([a-z-]+)\s*=\s*"([^"]*)"/gi;
+    /* v0.9.64: comillas dobles O simples - si el sitio cambia de
+     * humor el attrs ya no queda mudo (antes: lista vacía y el
+     * plugin se moría con «sin data-providers»). */
+    const re = /data-([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
     let m;
-    while ((m = re.exec(tag[0]))) attrs[m[1]] = m[2];
+    while ((m = re.exec(tag[0]))) attrs[m[1]] = (m[2] !== undefined) ? m[2] : (m[3] || '');
   }
   return attrs;
 }
@@ -11058,6 +11071,44 @@ function nksAbsoluta(u) {
   if (/^https?:\/\//i.test(t)) return t;
   if (t.indexOf('/') === 0) return BASE_NKS + t;
   return BASE_NKS + '/' + t;
+}
+
+/* v0.9.64 «LA PUERTA DE PROVEEDORES»: el sitio renovó su player y
+ * ahora CONSULTA la lista de proveedores vivos antes de hablar: GET
+ * {endpoint}/providers devuelve el reparto ACTUAL (el player.js lo
+ * usa en findServers y requestStream; los robots.txt lo tapan bajo
+ * /api). La lista del data-providers del HTML queda vieja en cuanto
+ * el sitio rota nombres - el plugin ya no la usa a ciegas: esta
+ * puerta manda. Devuelve null si la puerta no abre (y la del HTML
+ * conserva la palabra). */
+async function nksProveedoresActivos(endpoint) {
+  const camino = nksAbsoluta(String(endpoint || '/api/play') + '/providers');
+  try {
+    const r = await traer(camino, {
+      headers: { Referer: BASE_NKS + '/' },
+      timeoutMs: 6000,
+      cuerpoSiempre: true
+    });
+    if (r.ok && r.text) {
+      let j = null;
+      try { j = JSON.parse(r.text); } catch (eJ) {}
+      if (Array.isArray(j)) {
+        const nombres = [];
+        for (let i = 0; i < j.length; i++) {
+          const n = String(j[i] || '').trim();
+          if (n && nombres.indexOf(n) < 0) nombres.push(n);
+        }
+        log('nks /providers: ' + nombres.length + ' activo(s) [' + nombres.join(',') + ']');
+        return nombres;
+      }
+      log('nks /providers: forma inesperada (' + String(r.text).slice(0, 80).replace(/\s+/g, ' ') + ')');
+      return [];
+    }
+    log('nks /providers: sin lista (' + (r.status || 'sin estado') + ')');
+  } catch (e) {
+    log('nks /providers: reventó (' + String((e && e.message) || e).slice(0, 60) + ')');
+  }
+  return null;
 }
 
 /* v0.9.40 «MP4 PRIMERO»: el telefono confeso el fallo de la 0.9.39 -
@@ -11510,15 +11561,33 @@ async function nksApiPlay(id, num) {
   const vidEp = attrs['episode'] || String(num);
   let orden = String(attrs['providers'] || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
   const preferido = String(attrs['preferred'] || '').trim();
+  const fijado = String(attrs['episode-provider'] || '').trim();
+  /* v0.9.64 «LA PUERTA DE PROVEEDORES»: el sitio rotó su reparto
+   * (el player.js nuevo ya no confía en el data-providers del HTML:
+   * consulta GET {endpoint}/providers y solo habla con los vivos,
+   * y el episodio trae su proveedor FIJADO en data-episode-provider).
+   * El plugin hace lo mismo: la lista viva manda, la del HTML solo
+   * conserva el orden sugerido, y el fijado/preferred va primero. */
+  const activos = await nksProveedoresActivos(endpoint);
+  if (activos && activos.length) {
+    const vivos = [];
+    for (let a = 0; a < orden.length; a++) if (activos.indexOf(orden[a]) >= 0 && vivos.indexOf(orden[a]) < 0) vivos.push(orden[a]);
+    for (let b = 0; b < activos.length; b++) if (vivos.indexOf(activos[b]) < 0) vivos.push(activos[b]);
+    orden = vivos;
+  }
+  if (fijado && orden.indexOf(fijado) < 0 && (!activos || !activos.length)) orden = [fijado].concat(orden);
   if (preferido && orden.indexOf(preferido) >= 0) {
     orden = [preferido].concat(orden.filter(function (p) { return p !== preferido; }));
   } else if (preferido && !orden.length) {
     orden = [preferido];
   }
-  log('nks sonda reproductor: ' + html.length + ' chars · data-id=' + vidId + ' ep=' + vidEp + ' providers=[' + orden.join(',') + ']' + (preferido && orden[0] === preferido ? ' (preferred primero)' : ''));
+  if (fijado && orden.indexOf(fijado) >= 0) {
+    orden = [fijado].concat(orden.filter(function (p) { return p !== fijado; }));
+  }
+  log('nks sonda reproductor: ' + html.length + ' chars · data-id=' + vidId + ' ep=' + vidEp + ' providers=[' + orden.join(',') + ']' + (activos ? ' · vivos del sitio: ' + activos.length : '') + (fijado ? ' · fijado: ' + fijado : '') + (preferido && orden[0] === preferido ? ' (preferred primero)' : ''));
   if (!orden.length) {
     const posV = html.indexOf('<video');
-    confesiones.push('sin data-providers' + (posV >= 0 ? ' · tag: ' + html.slice(posV, posV + 220).replace(/\s+/g, ' ') : ' · sin tag <video>'));
+    confesiones.push('sin proveedores (ni html ni /providers)' + (posV >= 0 ? ' · tag: ' + html.slice(posV, posV + 220).replace(/\s+/g, ' ') : ' · sin tag <video>'));
     return { url: '', confesiones: confesiones.join(' | ') };
   }
   /* v0.9.40 «MP4 PRIMERO»: cuatro rondas ensenaron que el player de
@@ -11532,6 +11601,13 @@ async function nksApiPlay(id, num) {
    * del sitio. */
   let intentos = 0;
   let respaldo = null;
+  /* v0.9.64: el player del sitio nuevo espera hasta 65 s por
+   * proveedor (requestStream con AbortSignal.timeout(65000)); el
+   * POST puede tardar MÁS que los 8 s de antes cuando el server
+   * despierta. Timeout por intento a 12 s y un TOPE DE RELOJ de 50 s
+   * para todo el bucle (Kino da ~75 s al resolve: queda aire para
+   * la despensa y la captura de respaldo). */
+  const topeReloj = Date.now() + 50000;
   /* v0.9.56: el mp4 que abrió sin español espera su turno
    * (garantizado) y la despensa ya consultada no se re-pregunta
    * por cada proveedor (despensaYa). */
@@ -11553,17 +11629,17 @@ async function nksApiPlay(id, num) {
   /* v0.9.57: hasta 14 intentos (el sitio tiene 14 proveedores y
    * elige el que trae espanol - con garantizado en la mano ya no
    * hay prisa por volver). */
-  for (let i = 0; i < orden.length && intentos < 14; i++) {
+  for (let i = 0; i < orden.length && intentos < 14 && Date.now() < topeReloj; i++) {
     const proveedor = orden[i];
     const saltos = [];
-    for (let vuelta = 0; vuelta < 3 && intentos < 14; vuelta++) {
+    for (let vuelta = 0; vuelta < 3 && intentos < 14 && Date.now() < topeReloj; vuelta++) {
       intentos++;
       let r = null;
       try {
         r = await traer(BASE_NKS + endpoint, {
           json: { id: vidId, episode: vidEp, audio: 'sub', provider: proveedor, skip_servers: saltos.slice() },
           headers: { Referer: BASE_NKS + '/es/reproductor/' + id + '/' + num },
-          timeoutMs: 8000,
+          timeoutMs: 12000,
           cuerpoSiempre: true
         });
       } catch (e) {
@@ -11573,6 +11649,12 @@ async function nksApiPlay(id, num) {
       const cuerpo = String(r.text || '');
       let j = null;
       try { j = JSON.parse(cuerpo); } catch (eJ) {}
+      /* v0.9.64: la respuesta de error del sitio nuevo confiesa
+       * {error, reason} (requestStream del player.js) - al Registro,
+       * para que el teléfono cuente por qué cayó cada proveedor. */
+      if (!(r && r.ok) && j && typeof j === 'object' && (j.error || j.reason)) {
+        confesiones.push(proveedor + ' ' + (r.status || 0) + ' · ' + String(j.error || 'error') + (j.reason ? ' (' + j.reason + ')' : ''));
+      }
       const vid = (j && typeof j === 'object') ? (j.video || j.url || j.src) : '';
       const tipo = (j && typeof j === 'object' && j.type) ? String(j.type) : '';
       const server = (j && typeof j === 'object' && j.server) ? String(j.server) : '';
@@ -13384,24 +13466,31 @@ function mosaicoExplora(state, filas) {
   const generos = generosDeFuente(fuente);
   if (generos.length) {
     const ROLES = ['primaryContainer', 'surfaceVariant'];
-    const ficha = function (ref, label, activa, i) {
+    /* v0.9.64 «LA NUBE DE GÉNEROS»: las fichas altas (96, texto h5)
+     * en GridView amontonaban la pantalla en el teléfono (una
+     * generación por renglón, 44 en Katanime). Ahora son CHIPS
+     * compactos dentro de un Row que WRAPea: dos renglones de aire
+     * y hasta 12 géneros visibles de una vez. El contrato: «a
+     * wrapping row's cells stretch to their line's height unless
+     * the row's align is start, center or end» - align center para
+     * que cada chip viva de su propio aire. */
+    const chip = function (ref, label, activa, i) {
       return {
-        type: 'Card', key: 'gen-' + (ref || 'todos'), flush: true, radius: 'large',
+        type: 'Card', key: 'gen-' + String(ref || 'todos').replace(/[^a-z0-9-]/g, '-'), flush: true, radius: 'large',
         background: ROLES[i % 2], selected: activa,
         onTap: { event: 'generoChip', arg: ref },
         children: [{
-          type: 'Column', height: 96, mainAxisAlignment: 'center', crossAxisAlignment: 'center',
-          padding: { x: 8, y: 4 },
-          children: [{ type: 'Text', text: label, textEn: label, style: 'h5', bold: true, textAlign: 'center', maxLines: 2 }]
+          type: 'Column', padding: { x: 12, y: 8 },
+          children: [{ type: 'Text', text: label, textEn: label, style: 'body', bold: true, maxLines: 1, textAlign: 'center' }]
         }]
       };
     };
     const sel = String(state.genero || '');
-    const fichas = [ficha('', 'Todos', !sel, 0)].concat(
-      generos.slice(0, 8).map(function (g, i) { return ficha(g.ref, g.label, sel === g.ref, i + 1); })
+    const fichas = [chip('', 'Todos', !sel, 0)].concat(
+      generos.slice(0, 12).map(function (g, i) { return chip(g.ref, g.label, sel === g.ref, i + 1); })
     );
     salida.push(headingAj('Explora por género', 'Explore by genre'));
-    salida.push({ type: 'GridView', key: 'mosaicoGeneros', columns: 2, gap: 8, children: fichas });
+    salida.push({ type: 'Row', key: 'mosaicoGeneros', wrap: true, gap: 8, align: 'center', children: fichas });
   }
   /* v0.9.46 «LA CINTA SIEMPRE»: …y la cinta de fuentes viaja en
    * TODA fuente (la 0.9.45 la encerraba en «Todas» y una pantalla
@@ -13612,19 +13701,22 @@ function cuerpoExplorar(state) {
     nodos.push({ type: 'Text', text: 'El catálogo de Katanime, género por género.', textEn: 'The Katanime catalog, genre by genre.', style: 'caption' });
     const generos = generosDeFuente('kta');
     const ROLES = ['primaryContainer', 'surfaceVariant'];
-    const fichas = generos.map(function (g, i) {
+    /* v0.9.64 «LA NUBE DE GÉNEROS»: aquí también chips compactos en
+     * Row wrap (las 44 generaciones de Katanime ya no amontonan la
+     * pantalla una bajo la otra) - y en ESTA pantalla viajan TODOS. */
+    const chip = function (g, i) {
       return {
-        type: 'Card', key: 'exg-' + g.slug, flush: true, radius: 'large',
+        type: 'Card', key: 'exg-' + String(g.slug).replace(/[^a-z0-9-]/g, '-'), flush: true, radius: 'large',
         background: ROLES[i % 2],
         onTap: { event: 'generoMundo', arg: g.ref },
         children: [{
-          type: 'Column', height: 96, mainAxisAlignment: 'center', crossAxisAlignment: 'center',
-          padding: { x: 8, y: 4 },
-          children: [{ type: 'Text', text: g.label, textEn: g.label, style: 'h5', bold: true, textAlign: 'center', maxLines: 2 }]
+          type: 'Column', padding: { x: 12, y: 8 },
+          children: [{ type: 'Text', text: g.label, textEn: g.label, style: 'body', bold: true, maxLines: 1, textAlign: 'center' }]
         }]
       };
-    });
-    if (fichas.length) nodos.push({ type: 'GridView', key: 'exploraGeneros', columns: 2, gap: 8, children: fichas });
+    };
+    const fichas = generos.map(function (g, i) { return chip(g, i); });
+    if (fichas.length) nodos.push({ type: 'Row', key: 'exploraGeneros', wrap: true, gap: 8, align: 'center', children: fichas });
   }
   return nodos;
 }
