@@ -1738,7 +1738,18 @@
  * pieza no está, como las piezas de MangaTrack). El resto del plugin
  * va igual: sillas, olas, despensas, campanas y el job de avisos de
  * la 0.9.30 intactos. */
-const VERSION = '0.9.70';
+const VERSION = '0.9.71';
+// 0.9.71 «LA SEGUNDA CUERDA»: la captura 02:19 enseñó el Inicio en
+// «Nada por ahora» para LataAnime y BeatZ mientras ambos sitios
+// respondían sanos desde mis lectores — al teléfono el directo no
+// le salía (Cloudflare, la red o el dique de peticiones). Ambas
+// fuentes ganan el PUENTE que el teléfono ya probó con OtakusTV y
+// DonghuaLife: directo primero y, si no sale, la página viaja por
+// traductor + codetabs + allorigins (el fragmento JSON de BeatZ solo
+// por espejos crudos, que Google no le meta mano al JSON); el espejo
+// del traductor se reescribe al dominio de verdad, cada fila de
+// LataAnime CONFIESA al Registro por qué no llegó y, si todo falla,
+// la fuente se declara enferma un minuto para no quemar el dique.
 // 0.9.70 «EL CAMINO ÚNICO» + «LA CARA DEL EPISODIO» + «EL PODIO CON
 // SU CREDENCIAL» + «EL CAZADOR GENÉRICO»: las capturas de las 21:56-
 // 21:58 del teléfono tras la 0.9.69. (1) OTV: la ruta /cdn/img/portada/
@@ -4085,8 +4096,58 @@ function mcServidores(html) {
 
 /* ---------- fuente: LataAnime ---------- */
 
+/* v0.9.71 «LA SEGUNDA CUERDA»: la captura 02:19 mostró el Inicio con
+ * «Nada por ahora» para LataAnime (y BeatZ) mientras el sitio
+ * respondía sano desde mis lectores — al teléfono el directo no le
+ * salía (Cloudflare, la red o el dique). El remedio que el teléfono YA
+ * probó con OtakusTV y DonghuaLife: si el directo no sale, la página
+ * viaja por el PUENTE (traductor + codetabs + allorigins), el espejo
+ * del traductor se reescribe de vuelta al dominio de verdad, y el
+ * Registro confiesa cada motivo. Si TODO falla, la fuente se declara
+ * enferma por un minuto (las filas siguientes no queman el dique con
+ * espejos que ya se suponen muertos). */
+let LAT_SALUD = { muertoHasta: 0 };
+
+function latAlternas(url) {
+  const s = String(url || '');
+  const cola = s.slice(BASE_LAT.length);
+  const q = cola.indexOf('?') >= 0 ? '&' : '?';
+  return [
+    ['traductor', 'https://latanime-org.translate.goog' + cola + q + '_x_tr_sl=auto&_x_tr_tl=es&_x_tr_hl=es', 11000],
+    ['codetabs', 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(s), 8000],
+    ['allorigins', 'https://api.allorigins.win/raw?url=' + encodeURIComponent(s), 8000]
+  ];
+}
+
 async function traerLat(camino, timeoutMs) {
-  return await traer(BASE_LAT + camino, { headers: { Referer: BASE_LAT + '/' }, timeoutMs: timeoutMs || 10000 });
+  const url = BASE_LAT + camino;
+  const r1 = await traer(url, { headers: { Referer: BASE_LAT + '/' }, timeoutMs: timeoutMs || 9000 });
+  if (r1 && r1.ok && r1.text && r1.text.length > 300 && !ivaEsReto(r1.text)) return r1;
+  if (r1 && r1.ok && r1.text && !ivaEsReto(r1.text)) return r1; /* sano y corto: no se le niega la palabra */
+  if (Date.now() < LAT_SALUD.muertoHasta) return r1 || { ok: false, status: 0, text: '' };
+  log('lat directo no salió (' + ivaMotivo(r1) + ') — puente para ' + camino);
+  const tandas = latAlternas(url);
+  const rts = await Promise.all(tandas.map(async function (par) {
+    try {
+      const rr = par[0] === 'traductor'
+        ? await dlegTraductor(par[1], { timeoutMs: par[2], cuerpoSiempre: true, headers: { Referer: BASE_LAT + '/' } })
+        : await traer(par[1], { timeoutMs: par[2], cuerpoSiempre: true });
+      return { nombre: par[0], r: rr };
+    } catch (eM) {
+      return { nombre: par[0], r: { ok: false, status: 0, text: '', error: eM } };
+    }
+  }));
+  for (let i = 0; i < rts.length; i++) {
+    const rj = rts[i].r;
+    if (rj && rj.ok && rj.text && rj.text.length > 300 && !ivaEsReto(rj.text)) {
+      if (rts[i].nombre === 'traductor') rj.text = rj.text.split('https://latanime-org.translate.goog').join(BASE_LAT);
+      log('lat puente: ' + rts[i].nombre + ' sirvió para ' + camino);
+      return rj;
+    }
+  }
+  for (let i = 0; i < rts.length; i++) log('lat puente: ' + rts[i].nombre + ' no sirvió (' + ivaMotivo(rts[i].r) + ')');
+  LAT_SALUD.muertoHasta = Date.now() + 60000;
+  return r1 || { ok: false, status: 0, text: '' };
 }
 
 function latAtributo(tag, nombre) {
@@ -4234,46 +4295,29 @@ registrarFuente({
   },
 
   async portada() {
-    const tareas = [
-      (async () => {
-        const pagina = await traerLat('/', 9000);
-        const items = latTarjetas(pagina.text).slice(0, 20);
-        return items.length ? { id: 'lat-novedades', title: 'Novedades · LataAnime', ref: 'lat-novedades', items: items } : null;
-      })(),
-      (async () => {
-        const pagina = await traerLat('/buscar?q=latino', 9000);
-        const items = latTarjetas(pagina.text).slice(0, 20);
-        return items.length ? { id: 'lat-latino', title: 'En latino · LataAnime', ref: 'lat-latino', items: items } : null;
-      })(),
-      (async () => {
-        const pagina = await traerLat('/buscar?q=castellano', 9000);
-        const items = latTarjetas(pagina.text).slice(0, 20);
-        return items.length ? { id: 'lat-castellano', title: 'En castellano · LataAnime', ref: 'lat-castellano', items: items } : null;
-      })(),
-      /* v0.6.24: filas nuevas verificadas por sonda v39 — /emision y
-       * /animes responden 200 (una sola página: ?page= y ?pag= son
-       * ignoradas) y los géneros pagan con ?p=N. */
-      (async () => {
-        const pagina = await traerLat('/emision', 9000);
-        const items = latTarjetas(pagina.text).slice(0, 20);
-        return items.length ? { id: 'lat-emision', title: 'En emisión · LataAnime', ref: 'lat-emision', items: items } : null;
-      })(),
-      (async () => {
-        const pagina = await traerLat('/animes', 9000);
-        const items = latTarjetas(pagina.text).slice(0, 20);
-        return items.length ? { id: 'lat-animes', title: 'Directorio · LataAnime', ref: 'lat-animes', items: items } : null;
-      })(),
-      (async () => {
-        const pagina = await traerLat('/genero/accion', 9000);
-        const items = latTarjetas(pagina.text).slice(0, 20);
-        return items.length ? { id: 'lat-genero-accion', title: 'Acción · LataAnime', ref: 'lat-genero-accion', items: items } : null;
-      })(),
-      (async () => {
-        const pagina = await traerLat('/genero/comedia', 9000);
-        const items = latTarjetas(pagina.text).slice(0, 20);
-        return items.length ? { id: 'lat-genero-comedia', title: 'Comedia · LataAnime', ref: 'lat-genero-comedia', items: items } : null;
-      })()
+    /* v0.9.71: las siete filas nacen del mismo molde y cada fallo
+     * CONFIESA al Registro (antes un direct caído era silencio y el
+     * Inicio solo decía «Nada por ahora» sin decir por qué). */
+    const LAT_FILAS = [
+      ['lat-novedades', 'Novedades · LataAnime', '/'],
+      ['lat-latino', 'En latino · LataAnime', '/buscar?q=latino'],
+      ['lat-castellano', 'En castellano · LataAnime', '/buscar?q=castellano'],
+      ['lat-emision', 'En emisión · LataAnime', '/emision'],
+      ['lat-animes', 'Directorio · LataAnime', '/animes'],
+      ['lat-genero-accion', 'Acción · LataAnime', '/genero/accion'],
+      ['lat-genero-comedia', 'Comedia · LataAnime', '/genero/comedia']
     ];
+    const tareas = LAT_FILAS.map(function (f) {
+      return (async () => {
+        const pagina = await traerLat(f[2], 9000);
+        if (!pagina || !pagina.ok || !pagina.text) {
+          log('lat fila «' + f[1] + '»: ' + motivoDeR(pagina) + ', 0 tarjetas');
+          return null;
+        }
+        const items = latTarjetas(pagina.text).slice(0, 20);
+        return items.length ? { id: f[0], title: f[1], ref: f[0], items: items } : null;
+      })();
+    });
     const rtas = await Promise.all(tareas.map((t) => t.catch((e) => { log('lat fila', (e && e.message) || e); return null; })));
     const filas = [];
     for (const fila of rtas) if (fila) filas.push(fila);
@@ -10223,11 +10267,61 @@ registrarFuente({
 const BASE_BTZ = 'https://www.beatz-anime.net';
 const BTZ_EPS = {};
 
+/* v0.9.71 «LA SEGUNDA CUERDA DE BEATZ»: la captura 02:19 enseñó el
+ * Inicio en «Nada por ahora» mientras el sitio respondía desde mis
+ * lectores — el directo no le salía al teléfono. Mismo puente que
+ * OtakusTV y DonghuaLife: directo primero y, si no sale, traductor +
+ * codetabs + allorigins. El FRAGMENTO de episodios (JSON) no viaja
+ * por el traductor: Google le metería mano al JSON; solo espejos
+ * crudos. El espejo del traductor se reescribe de vuelta al dominio
+ * de verdad para que los enlaces nadan en su casa. */
+let BTZ_SALUD = { muertoHasta: 0 };
+
+function btzAlternas(url, sinTraductor) {
+  const s = String(url || '');
+  const cola = s.slice(BASE_BTZ.length);
+  const q = cola.indexOf('?') >= 0 ? '&' : '?';
+  const out = [];
+  if (!sinTraductor) out.push(['traductor', 'https://www-beatz-anime-net.translate.goog' + cola + q + '_x_tr_sl=auto&_x_tr_tl=es&_x_tr_hl=es', 11000]);
+  out.push(['codetabs', 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(s), 8000]);
+  out.push(['allorigins', 'https://api.allorigins.win/raw?url=' + encodeURIComponent(s), 8000]);
+  return out;
+}
+
 async function btzTraer(camino, timeoutMs) {
-  return await traer(BASE_BTZ + camino, {
+  const url = camino.indexOf('http') === 0 ? camino : BASE_BTZ + camino;
+  const esFragmento = camino.indexOf('/pages-anime.php') === 0;
+  const piso = esFragmento ? 50 : 300;
+  const r1 = await traer(url, {
     headers: { Referer: BASE_BTZ + '/', 'User-Agent': UA },
-    timeoutMs: timeoutMs || 10000
+    timeoutMs: timeoutMs || 9000
   });
+  if (r1 && r1.ok && r1.text && r1.text.length > piso && !ivaEsReto(r1.text)) return r1;
+  if (r1 && r1.ok && r1.text && !ivaEsReto(r1.text)) return r1;
+  if (Date.now() < BTZ_SALUD.muertoHasta) return r1 || { ok: false, status: 0, text: '' };
+  log('btz directo no salió (' + ivaMotivo(r1) + ') — puente para ' + camino);
+  const tandas = btzAlternas(url, esFragmento);
+  const rts = await Promise.all(tandas.map(async function (par) {
+    try {
+      const rr = par[0] === 'traductor'
+        ? await dlegTraductor(par[1], { timeoutMs: par[2], cuerpoSiempre: true, headers: { Referer: BASE_BTZ + '/', 'User-Agent': UA } })
+        : await traer(par[1], { timeoutMs: par[2], cuerpoSiempre: true });
+      return { nombre: par[0], r: rr };
+    } catch (eM) {
+      return { nombre: par[0], r: { ok: false, status: 0, text: '', error: eM } };
+    }
+  }));
+  for (let i = 0; i < rts.length; i++) {
+    const rj = rts[i].r;
+    if (rj && rj.ok && rj.text && rj.text.length > piso && !ivaEsReto(rj.text)) {
+      if (rts[i].nombre === 'traductor') rj.text = rj.text.split('https://www-beatz-anime-net.translate.goog').join(BASE_BTZ);
+      log('btz puente: ' + rts[i].nombre + ' sirvió para ' + camino);
+      return rj;
+    }
+  }
+  for (let i = 0; i < rts.length; i++) log('btz puente: ' + rts[i].nombre + ' no sirvió (' + ivaMotivo(rts[i].r) + ')');
+  BTZ_SALUD.muertoHasta = Date.now() + 60000;
+  return r1 || { ok: false, status: 0, text: '' };
 }
 
 /* El camino limpio de una ficha: /bd/<slug>, /web/<slug> o
