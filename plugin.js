@@ -1738,7 +1738,23 @@
  * pieza no está, como las piezas de MangaTrack). El resto del plugin
  * va igual: sillas, olas, despensas, campanas y el job de avisos de
  * la 0.9.30 intactos. */
-const VERSION = '0.9.69';
+const VERSION = '0.9.70';
+// 0.9.70 «EL CAMINO ÚNICO» + «LA CARA DEL EPISODIO» + «EL PODIO CON
+// SU CREDENCIAL» + «EL CAZADOR GENÉRICO»: las capturas de las 21:56-
+// 21:58 del teléfono tras la 0.9.69. (1) OTV: la ruta /cdn/img/portada/
+// MURIÓ (404 verificado en vivo; anime/ sigue viva) — el Top 10 (fila
+// En emisión) y parte de Últimos episodios salían GRISES mientras el
+// Directorio cargaba: TODO póster pasa por /cdn/img/anime/ y la fila
+// de episodios usa la miniatura REAL cosechada del HTML (la del
+// episodio existe seguro) como póster. (2) JARA: el podio del Top 10
+// pintaba su Image DESNUDO, sin la credencial (Referer hj + UA) que
+// la 0.9.48 le puso a los rieles — el Top 10 de AnimeJara salía a
+// medias mientras sus rieles cargaban; ahora el podio viaja con
+// headers cuando la tarjeta es de jara. (3) LAT: la fila «Novedades»
+// del home siguió gris («En latino» sana): latImagen gana su última
+// red — la PRIMERA URL con extensión de imagen del bloque de la
+// tarjeta, venga en el attr o JSON que venga, con data: y logos
+// descartados.
 // 0.9.69 «EL RENACER» + «EL PUENTE DE LA FICHA» + «EL TITULO
 // RESCATADO» + «EL SONDEO AHORRADO»: la revisión profunda fuente por
 // fuente que pidió el usuario, con el Registro del 21:25 de testigo.
@@ -4086,6 +4102,14 @@ function latSrcset(valor) {
 }
 
 function latImagen(bloque) {
+  /* v0.9.70: los adornos (logo, icono, banner, avatar) NO son
+   * pósters — se descartan en los TRES caminos de caza, también en
+   * el de atributos (el logo del header viaja en un src normal y
+   * era el primero en llegar). */
+  const latEsAdorno = function (u) {
+    return /[?&](?:logo|icon|banner|avatar|favicon)/i.test(u) ||
+      /\/(?:logo|icons?|banners?|avatars?|favicon)[./-]/i.test(u);
+  };
   const tags = [];
   const tagRe = /<(?:img|source)\b[^>]*>/gi;
   let m;
@@ -4099,8 +4123,8 @@ function latImagen(bloque) {
       let u = cand.trim().replace(/&amp;/gi, '&');
       if (!u || /^(data:|blob:|javascript:)/i.test(u)) continue;
       if (u.indexOf('//') === 0) u = 'https:' + u;
-      if (/^https?:\/\//i.test(u)) return u;
-      if (u.charAt(0) === '/') return BASE_LAT + u;
+      if (/^https?:\/\//i.test(u)) { if (!latEsAdorno(u)) return u; }
+      else if (u.charAt(0) === '/') { if (!latEsAdorno(u)) return BASE_LAT + u; }
     }
   }
   /* v0.9.69 «LA PINTURA DE FONDO»: la captura 21:25 mostró la fila
@@ -4111,11 +4135,32 @@ function latImagen(bloque) {
   const bgM = /background(?:-image)?\s*:\s*url\(\s*["']?([^"')]+)["']?\s*\)/i.exec(String(bloque || ''));
   if (bgM) {
     let u = decHtml(bgM[1]).trim().replace(/&amp;/gi, '&');
-    if (u && !/^(data:|blob:|javascript:)/i.test(u)) {
+    if (u && !/^(data:|blob:|javascript:)/i.test(u) && !latEsAdorno(u)) {
       if (u.indexOf('//') === 0) u = 'https:' + u;
       if (/^https?:\/\//i.test(u)) return u;
       if (u.charAt(0) === '/') return BASE_LAT + u;
     }
+  }
+  /* v0.9.70 «EL CAZADOR GENÉRICO»: la fila «Novedades» del home siguió
+   * gris en las capturas de las 21:57 mientras «En latino» cargaba —
+   * las miniaturas del home no viajan en ningún atributo conocido ni
+   * en background-image visible. Última red: la PRIMERA URL con
+   * extensión de imagen que viva dentro del bloque de la tarjeta,
+   * venga en el atributo o JSON embebido que venga (data-*, style,
+   * guiones de plantilla). Los data: URI y los logos/iconos se
+   * descartan; relativa → BASE_LAT, protocolo-relativa → https. */
+  const extRe = /(?:https?:\/\/|\/)[^\s"'()<>]+\.(?:webp|jpe?g|png)(?:\?[^\s"'()<>]*)?/gi;
+  let em;
+  while ((em = extRe.exec(String(bloque || '')))) {
+    let u = em[0];
+    const antes = String(bloque || '').slice(Math.max(0, em.index - 12), em.index);
+    if (/data:[a-z]/i.test(antes)) continue;
+    if (latEsAdorno(u)) continue;
+    u = decHtml(u).trim().replace(/&amp;/gi, '&');
+    if (!u) continue;
+    if (u.indexOf('//') === 0) u = 'https:' + u;
+    else if (u.charAt(0) === '/') u = BASE_LAT + u;
+    if (/^https?:\/\//i.test(u)) return u;
   }
   return '';
 }
@@ -4643,7 +4688,15 @@ function titulosParecen(q, titulo) {
 const BASE_OTV = 'https://otakustv2.com';
 
 function otvPoster(slug, clase) {
-  return BASE_OTV + '/cdn/img/' + (clase === 'portada' ? 'portada' : 'anime') + '/' + slug + '.webp';
+  /* v0.9.70 «EL CAMINO ÚNICO»: la ruta /cdn/img/portada/ MURIÓ (404
+   * verificado en vivo: spirit-circle y demons-crest dan 404 en
+   * portada/ y ambos existen sanos en anime/) — TODO póster vive en
+   * /cdn/img/anime/. El parámetro clase queda por compatibilidad con
+   * las llamadas viejas que aún lo pasan. La captura 21:57 del
+   * teléfono lo delató: el Top 10 (fila En emisión, clase portada)
+   * y Últimos episodios en gris mientras el Directorio (clase anime)
+   * cargaba sus pósters sin problema. */
+  return BASE_OTV + '/cdn/img/anime/' + slug + '.webp';
 }
 
 function otvTarjetas(html, clase) {
@@ -4691,15 +4744,21 @@ function otvEpisodiosDe(html) {
     vistos.add(slug);
     const ventana = m[3];
     const im = /\/cdn\/img\/episodios\/(\d+)-(\d+)\.webp/i.exec(ventana);
+    /* v0.9.70 «LA CARA DEL EPISODIO»: el póster patrón de algunos
+     * episodios nuevos no existe todavía en /cdn/img/anime/ (la
+     * captura 21:57 los mostraba en gris), pero la miniatura del
+     * episodio se COSECHA del propio HTML y existe seguro: ella pasa
+     * a ser el póster de la tarjeta, con el patrón de respaldo. */
+    const capImg = im ? BASE_OTV + '/cdn/img/episodios/' + im[1] + '-' + im[2] + '.webp' : '';
     const item = {
       id: 'otv-ep-' + slug,
       ref: 'otv:' + slug,
       title: slugATitulo(slug),
       kind: 'series',
-      poster: otvPoster(slug, 'anime')
+      poster: capImg || otvPoster(slug, 'anime')
     };
     item.badges = ['EP ' + n];
-    if (im) item.backdrop = BASE_OTV + '/cdn/img/episodios/' + im[1] + '-' + im[2] + '.webp';
+    if (capImg) item.backdrop = capImg;
     items.push(item);
   }
   return items;
@@ -13758,18 +13817,33 @@ function filaTop10(state, filas) {
   const h = esTv() ? 200 : 160;
   const shift = 32;
   const celdas = conArte.map(function (it, i) {
+    /* v0.9.70 «EL PODIO CON SU CREDENCIAL»: el podio pintaba su Image
+     * DESNUDO (sin headers) y los pósters de jara (hj.animejara.com,
+     * 403 sin Referer: la lección del Muro de las Portadas 0.9.48 que
+     * curó los RIELES pintados a mano) quedaban grises ARRIBA mientras
+     * los rieles de abajo cargaban — la captura 21:58 lo enseñó con
+     * el Top 10 de AnimeJara a medias. Ahora el podio viaja con la
+     * misma credencial (Referer + UA) que los rieles de su fuente. */
+    const refTop = String(it.ref || '');
+    const posterTop = (typeof it.poster === 'string' && it.poster) ? it.poster : it.backdrop;
+    const imgCelda = {
+      type: 'Image', url: posterTop, aspect: '2:3', fit: 'cover', height: h, radius: 'medium', alt: String(it.title || ''), altEn: String(it.title || ''), positioned: { left: shift, top: 0 }
+    };
+    if (refTop.indexOf('jara:') === 0 && typeof posterTop === 'string' && /^https?:\/\//.test(posterTop)) {
+      imgCelda.headers = { Referer: jaraBaseDe() + '/', 'User-Agent': UA };
+    }
     return {
       type: 'Stack', key: 'top-' + i,
       width: ajFit(shift + Math.round((h * 2) / 3)), height: h,
       onTap: { go: { title: {
-        ref: String(it.ref || ''),
+        ref: refTop,
         kind: it.kind === 'movie' ? 'movie' : 'series',
         id: String(it.id || it.ref || ''),
         title: String(it.title || '')
       } } },
       children: [
         { type: 'Text', text: String(i + 1), textEn: String(i + 1), style: 'hero', bold: true, color: 'muted', positioned: { left: 0, bottom: 0 } },
-        { type: 'Image', url: (typeof it.poster === 'string' && it.poster) ? it.poster : it.backdrop, aspect: '2:3', fit: 'cover', height: h, radius: 'medium', alt: String(it.title || ''), altEn: String(it.title || ''), positioned: { left: shift, top: 0 } }
+        imgCelda
       ]
     };
   });
