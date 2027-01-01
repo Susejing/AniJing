@@ -1738,7 +1738,23 @@
  * pieza no está, como las piezas de MangaTrack). El resto del plugin
  * va igual: sillas, olas, despensas, campanas y el job de avisos de
  * la 0.9.30 intactos. */
-const VERSION = '0.9.67';
+const VERSION = '0.9.68';
+// 0.9.68 «LA PARALELA» + «LA BODEGA ES BELLA» + «EL SEGUNDO VISTAZO»:
+// revisión profunda de NekoStream. El Registro de la 0.9.67 confesó
+// resolves de 21-33 s en episodios QUE EXISTEN, con esta firma: el POST
+// del segundo proveedor (anikoto, el del español) tarda 14-17 s DEL
+// LADO DEL SERVIDO y el bucle lo esperaba EN SERIE tras reanime. (1)
+// PARALELA: el POST del segundo proveedor y la despensa de subtítulos
+// arrancan JUNTO con el primero (mismas peticiones, otro orden): el
+// reloj del resolve ya no suma lo que puede solaparse. (2) BODEGA: la
+// pantalla «nks» armaba 51-53 KB y NUNCA entraba al umbral de bodega
+// de 45 KB — cada apertura repetía las 40+ peticiones de la portada
+// (3 armados en 2 min en el Registro, con el dique de Kino de por
+// medio); ahora sirve su estado completo y guarda una COPIA ESBELTA
+// (menos tarjetas por riel) que sirve la reapertura al instante por
+// 10 min. (3) SEGUNDO VISTAZO: la ficha que llega a medio armar
+// (interstitial de CF) ya no da «ficha sin título» a la primera: un
+// reintento fresco antes del not_found.
 // 0.9.67 «EL SALUDO EN VACÍO»: DAN DA DAN S3 tardó 69 s en confesar
 // «no hay video» (contador hasta 50-60 s y error al final). El episodio
 // estaba MUERTO en el sitio: los 12 proveedores 502/sin_video y el
@@ -11695,6 +11711,35 @@ async function nksApiPlay(id, num) {
    * corta la caza en cuanto aparece (Kino da ~75 s al resolve:
    * queda aire para la despensa final y la captura de respaldo). */
   const topeReloj = Date.now() + 36000;
+  /* v0.9.68 «LA PARALELA»: la despensa y el POST del SEGUNDO
+   * proveedor arrancan EN PARALELO con el primero. El Registro de la
+   * 0.9.67 confesó resolves de 21-33 s con esta firma: reanime (2-4 s
+   * de POST + 1 s de sonda) y LUEGO el POST de anikoto que el SITIO
+   * tarda 14-17 s en contestar, con la despensa (1-2 s) recién al
+   * relevo. Nada nuevo en el camino crítico: solo se ADELANTAN
+   * pedidos que ya se hacían (mismas peticiones, otro orden). */
+  let promesaSegundo = null;
+  if (primeros.length > 1) {
+    promesaSegundo = traer(BASE_NKS + endpoint, {
+      json: { id: vidId, episode: vidEp, audio: 'sub', provider: primeros[1], skip_servers: [] },
+      headers: { Referer: BASE_NKS + '/es/reproductor/' + id + '/' + num },
+      timeoutMs: 12000,
+      cuerpoSiempre: true
+    });
+  }
+  let promesaDespensa = (async function () {
+    try { return await nksSubsLocales(vidId, vidEp); } catch (eD1) { return null; }
+  })();
+  const pedirDespensa = async function () {
+    if (despensaYa) return despensaYa;
+    if (promesaDespensa) {
+      const d = await promesaDespensa;
+      promesaDespensa = null;
+      if (d) { despensaYa = d; return d; }
+    }
+    despensaYa = await nksSubsLocales(vidId, vidEp);
+    return despensaYa;
+  };
   /* v0.9.56: el mp4 que abrió sin español espera su turno
    * (garantizado) y la despensa ya consultada no se re-pregunta
    * por cada proveedor (despensaYa). */
@@ -11761,16 +11806,27 @@ async function nksApiPlay(id, num) {
     for (let vuelta = 0; vuelta < 3 && intentos < 14 && Date.now() < topeReloj; vuelta++) {
       intentos++;
       let r = null;
-      try {
-        r = await traer(BASE_NKS + endpoint, {
-          json: { id: vidId, episode: vidEp, audio: 'sub', provider: proveedor, skip_servers: saltos.slice() },
-          headers: { Referer: BASE_NKS + '/es/reproductor/' + id + '/' + num },
-          timeoutMs: 12000,
-          cuerpoSiempre: true
-        });
-      } catch (e) {
-        confesiones.push(proveedor + ' revento (' + String((e && e.message) || e).slice(0, 60) + ')');
-        break;
+      /* v0.9.68 «LA PARALELA»: el primer POST del SEGUNDO proveedor
+       * salió ya (venía en paralelo con el primero) — el Registro
+       * confesó el POST de anikoto tardando 14-17 s DEL LADO DEL
+       * SERVIDOR, y esperarlo EN SERIE tras reanime sumaba su costo
+       * completo al reloj. */
+      if (vuelta === 0 && i === 1 && !saltos.length && promesaSegundo) {
+        try { r = await promesaSegundo; } catch (eP2) { r = null; }
+        promesaSegundo = null;
+      }
+      if (!r) {
+        try {
+          r = await traer(BASE_NKS + endpoint, {
+            json: { id: vidId, episode: vidEp, audio: 'sub', provider: proveedor, skip_servers: saltos.slice() },
+            headers: { Referer: BASE_NKS + '/es/reproductor/' + id + '/' + num },
+            timeoutMs: 12000,
+            cuerpoSiempre: true
+          });
+        } catch (e) {
+          confesiones.push(proveedor + ' revento (' + String((e && e.message) || e).slice(0, 60) + ')');
+          break;
+        }
       }
       const cuerpo = String(r.text || '');
       let j = null;
@@ -11827,7 +11883,7 @@ async function nksApiPlay(id, num) {
           let subsMp4 = subsEs.slice(0, 3);
           let subTexto = null;
           if (!subsMp4.length) {
-            if (!despensaYa) despensaYa = await nksSubsLocales(vidId, vidEp);
+            if (!despensaYa) despensaYa = await pedirDespensa();
             subsMp4 = despensaYa.urls;
             if (!subsMp4.length && despensaYa.ass.length) subTexto = await nksSubTexto(despensaYa.ass[0]);
           }
@@ -11966,7 +12022,7 @@ async function nksApiPlay(id, num) {
     let despensaEs = null; /* null = todavia no consultada */
     const textoOk = nksTextoSubsOk();
     const respaldoSinEs = !((respaldo.subsEs && respaldo.subsEs.length) || respaldo.spanishHls);
-    if (respaldoSinEs && despensaEs === null) despensaEs = await nksSubsLocales(vidId, vidEp);
+    if (respaldoSinEs && despensaEs === null) despensaEs = await pedirDespensa();
     const despensaTieneEs = !!(despensaEs && (despensaEs.urls.length || (textoOk && despensaEs.ass.length)));
     if (respaldoSinEs && despensaTieneEs) {
       for (let c = 0; c < candidatos.length; c++) {
@@ -11982,7 +12038,7 @@ async function nksApiPlay(id, num) {
     }
     let subs = (respaldo.subsEs && respaldo.subsEs.length) ? respaldo.subsEs.slice(0, 3) : [];
     let subTexto = null;
-    if (!subs.length && despensaEs === null) despensaEs = await nksSubsLocales(vidId, vidEp);
+    if (!subs.length && despensaEs === null) despensaEs = await pedirDespensa();
     if (!subs.length && despensaEs) subs = despensaEs.urls.slice(0, 3);
     /* v0.9.57: las EN de la despensa del respaldo también cuentan. */
     if (despensaEs && despensaEs.en) {
@@ -12181,7 +12237,18 @@ registrarFuente({
         userMessage: 'Esta serie ya no está en NekoStream. Búscala de nuevo.'
       });
     }
-    const serie = nksInfoSerie(r.text);
+    let serie = nksInfoSerie(r.text);
+    /* v0.9.68 «EL SEGUNDO VISTAZO»: el Registro vio un «ficha sin
+     * título» (129068, To Love Ru) con la ficha PERFECTA en el
+     * catálogo — la página llegó a medio armar (interstitial de
+     * Cloudflare o trozo de HTML). UN reintento fresco antes de
+     * declararla muerta. */
+    if (!serie.title) {
+      log('nks: ficha sin título (' + id + '), segundo vistazo antes del not_found');
+      try { if (typeof kino.sleep === 'function') await kino.sleep(600); } catch (eS6) {}
+      const r2 = await traerNksPaciente('/es/anime/' + id);
+      if (r2 && r2.ok && r2.text) serie = nksInfoSerie(r2.text);
+    }
     if (!serie.title) {
       throw kino.error('not_found', 'NekoStream: ficha sin título (' + id + ')', {
         userMessage: 'Esta serie ya no está en NekoStream. Búscala de nuevo.'
@@ -13196,6 +13263,36 @@ function esTv() {
   try { return !!(kino && kino.device === 'tv'); } catch (eT) { return false; }
 }
 
+/* v0.9.68 «LA BODEGA ES BELLA»: anchos de la copia esbelta que entra
+ * a bodega cuando el estado completo no cabe (pantalla «nks»). */
+const ANCHOS_BODEGA = [10, 8, 6, 4, 3, 2];
+
+/* v0.9.68 «LA BODEGA ES BELLA»: copia esbelta de un estado de
+ * pantalla para la bodega (menos tarjetas por riel) cuando el
+ * completo no cabe en los 45 KB del umbral. Devuelve null si ni el
+ * ancho mínimo cabe. */
+function bodegaEsbelta(datos) {
+  try {
+    if (!datos || !Array.isArray(datos.filas) || !datos.filas.length) return null;
+    for (let ipR = 0; ipR < ANCHOS_BODEGA.length; ipR++) {
+      const porRiel = ANCHOS_BODEGA[ipR];
+      const filasFinas = [];
+      for (const fila of datos.filas) {
+        const itemsFinos = (fila.items || []).slice(0, porRiel);
+        if (!itemsFinos.length) continue;
+        filasFinas.push({ id: fila.id, title: fila.title, ref: fila.ref || null, fuente: fila.fuente || '', items: itemsFinos });
+      }
+      if (!filasFinas.length) return null;
+      const datosFinos = { filas: filasFinas, hero: datos.hero, heroes: datos.heroes, ausentes: (datos.ausentes || []), sigues: datos.sigues };
+      if (Array.isArray(datos.ola2) && datos.ola2.length) datosFinos.ola2 = datos.ola2;
+      let pF = 0;
+      try { pF = JSON.stringify(datosFinos).length; } catch (eJ3) { pF = 0; }
+      if (pF > 0 && pF <= 45000) return datosFinos;
+    }
+  } catch (eEsb) {}
+  return null;
+}
+
 function campanaReloj(ms) {
   if (!(kino && typeof kino.sleep === 'function')) return null;
   return (async () => {
@@ -13401,6 +13498,20 @@ async function cargarPantalla(fuente, saltarCache) {
      * corto de 3 min (vida): sirve instantáneo pero vuelta a intentar;
      * el completo guarda 10 min como siempre (la 0.6.31). */
     try { bodegaGuardada(fuente || 'todas', datos, ausentes.length ? 180000 : 600000); } catch (eS3) {}
+  } else if (datos && pesoFin > 45000) {
+    /* v0.9.68 «LA BODEGA ES BELLA»: la pantalla «nks» armaba 51-53 KB
+     * de estado (28-29 filas) y el umbral de bodega es 45 KB: NO se
+     * guardaba NUNCA, y cada apertura repetía las 40+ peticiones de
+     * la portada (el Registro vio 3 armados en 2 minutos, tope de 60
+     * del dique incluido). La pantalla SIRVE su estado completo; a la
+     * bodega entra una COPIA ESBELTA (menos tarjetas por riel) para
+     * que la próxima apertura salga al instante. El riel completo
+     * vuelve con el toque a la fila (la hoja pagina sola). */
+    const esbelta = bodegaEsbelta(datos);
+    if (esbelta) {
+      try { bodegaGuardada(fuente || 'todas', esbelta, ausentes.length ? 180000 : 600000); } catch (eS3b) {}
+      log('bodega esbelta: «' + (fuente || 'todas') + '» guardada a ' + esbelta.filas.length + ' filas × ' + esbelta.filas[0].items.length + ' (la pantalla completa queda en pantalla, la bodega sirve la reapertura)');
+    }
   }
   log('pantalla «' + (fuente || 'todas') + '» armada: ' + ((datos && datos.filas) ? datos.filas.length : 0) + ' filas, ' + (Math.round(pesoFin / 102.4) / 10) + ' KB de estado');
   return datos;
