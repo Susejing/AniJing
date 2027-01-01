@@ -1738,7 +1738,31 @@
  * pieza no está, como las piezas de MangaTrack). El resto del plugin
  * va igual: sillas, olas, despensas, campanas y el job de avisos de
  * la 0.9.30 intactos. */
-const VERSION = '0.9.68';
+const VERSION = '0.9.69';
+// 0.9.69 «EL RENACER» + «EL PUENTE DE LA FICHA» + «EL TITULO
+// RESCATADO» + «EL SONDEO AHORRADO»: la revisión profunda fuente por
+// fuente que pidió el usuario, con el Registro del 21:25 de testigo.
+// (1) BEATZ: el sitio se rediseñó de punta a punta y el almacén
+// OpenList (bz.beatz-anime.net) murió — su API respondía status 0 en
+// CADA apertura (pantalla colgada 20 s, «AniJing no pudo mostrar
+// esta pantalla»). La fuente entera se REESCRIBIÓ contra el layout
+// nuevo: inicio (top de la semana + recientes), catálogo /lista-
+// animes/ con buscar y paginado, fichas /bd /web /ova-peliculas y
+// episodios por el fragmento JSON de pages-anime.php con los
+// enlaces DIRECTOS de descarga. La sonda de ajustes canta el mapa
+// nuevo. (2) OTV: ficha, episodios y capítulo usaban traer SOLO y el
+// directo de otakustv2 está muerto la más de las veces — el Registro
+// lo confesó dos veces («no entregó la serie»); ahora viajan por
+// traerOtv (directo y espejos EN PARALELO), como las filas. (3) NKS:
+// las fichas 153332/129062 existen y están sanas pero el cuerpo que
+// llegó al teléfono venía sin h1 — cadena de rescate (og:title, el
+// rótulo «Título» del panel) y el log de lo que llegó. Y el resolve
+// baja de ~28 s: si el segundo proveedor ya confesó español, la
+// ráfaga de 10 POSTs del probe NO se dispara (llenaba el dique y las
+// sondas del buen proveedor pagaban pausas de 8 s). (4) LAT: la fila
+// «Novedades» del home salió con TODOS los pósters grises (captura
+// 21:25) — latImagen caza también background-image y cada fila
+// cuenta al Registro sus tarjetas con póster.
 // 0.9.68 «LA PARALELA» + «LA BODEGA ES BELLA» + «EL SEGUNDO VISTAZO»:
 // revisión profunda de NekoStream. El Registro de la 0.9.67 confesó
 // resolves de 21-33 s en episodios QUE EXISTEN, con esta firma: el POST
@@ -4079,6 +4103,20 @@ function latImagen(bloque) {
       if (u.charAt(0) === '/') return BASE_LAT + u;
     }
   }
+  /* v0.9.69 «LA PINTURA DE FONDO»: la captura 21:25 mostró la fila
+   * «Novedades» del home con TODOS los pósters grises y la de «En
+   * latino» sana — lataanime.org no se deja leer desde fuera y el
+   * home cambió de mina: si sus miniaturas pasaron a
+   * background-image (style con url), aquí se cazan. */
+  const bgM = /background(?:-image)?\s*:\s*url\(\s*["']?([^"')]+)["']?\s*\)/i.exec(String(bloque || ''));
+  if (bgM) {
+    let u = decHtml(bgM[1]).trim().replace(/&amp;/gi, '&');
+    if (u && !/^(data:|blob:|javascript:)/i.test(u)) {
+      if (u.indexOf('//') === 0) u = 'https:' + u;
+      if (/^https?:\/\//i.test(u)) return u;
+      if (u.charAt(0) === '/') return BASE_LAT + u;
+    }
+  }
   return '';
 }
 
@@ -4194,6 +4232,14 @@ registrarFuente({
     const rtas = await Promise.all(tareas.map((t) => t.catch((e) => { log('lat fila', (e && e.message) || e); return null; })));
     const filas = [];
     for (const fila of rtas) if (fila) filas.push(fila);
+    /* v0.9.69: telemetría de pósters por fila — el Registro dirá si
+     * una fila nace sin pósters (la captura 21:25: «Novedades» gris)
+     * y con qué mina se cosechó, para curar a ciegas lo menos
+     * posible la próxima. */
+    for (const fila of filas) {
+      const conPoster = fila.items.filter(function (x) { return !!(x && x.poster); }).length;
+      log('lat fila «' + fila.title + '»: ' + fila.items.length + ' tarjetas (' + conPoster + ' con póster)');
+    }
     return filas;
   },
 
@@ -4892,7 +4938,14 @@ registrarFuente({
   },
 
   async detalle(slug) {
-    const r = await traer(BASE_OTV + '/anime/' + slug, { headers: { Referer: BASE_OTV + '/' }, timeoutMs: 10000 });
+    /* v0.9.69 «EL PUENTE DE LA FICHA»: el directo de otakustv2 sigue
+     * muerto las más de las veces (520 / took too long, la confesión
+     * de siempre) y las filas de la portada ya viajaban por traerOtv
+     * (directo y espejos EN PARALELO). La ficha NO: usaba traer solo
+     * y el Registro lo confesó dos veces («OtakusTV no entregó la
+     * serie» con la pantalla sirviendo). Ahora ficha, episodios y
+     * capítulo usan EL MISMO puente. */
+    const r = await traerOtv(BASE_OTV + '/anime/' + slug, { headers: { Referer: BASE_OTV + '/' }, timeoutMs: 10000 });
     if (!r.ok || !r.text) return null;
     const serie = { title: slugATitulo(slug) };
     const h = /<h1[^>]*>([\s\S]{1,300}?)<\/h1>/i.exec(r.text);
@@ -4907,7 +4960,9 @@ registrarFuente({
   },
 
   async episodios(slug) {
-    const r = await traer(BASE_OTV + '/anime/' + slug, { headers: { Referer: BASE_OTV + '/' }, timeoutMs: 10000 });
+    /* v0.9.69: por el puente (traerOtv) — el directo solo mataba la
+     * ficha aunque el sitio sirviera por los espejos. */
+    const r = await traerOtv(BASE_OTV + '/anime/' + slug, { headers: { Referer: BASE_OTV + '/' }, timeoutMs: 10000 });
     if (!r.ok || !r.text) {
       throw kino.error('unavailable', 'OtakusTV no entregó la serie', {
         userMessage: 'OtakusTV no respondió. Revisa tu conexión o inténtalo en un rato.'
@@ -4935,7 +4990,9 @@ registrarFuente({
 
   async resolver(slug, n, idx) {
     const num = n || 1;
-    const r = await traer(BASE_OTV + '/ver/' + slug + '-' + num, { headers: { Referer: BASE_OTV + '/' }, timeoutMs: 10000 });
+    /* v0.9.69: por el puente también — sin él, el capítulo directo
+     * muerto era un not_found mentiroso. */
+    const r = await traerOtv(BASE_OTV + '/ver/' + slug + '-' + num, { headers: { Referer: BASE_OTV + '/' }, timeoutMs: 10000 });
     if (!r.ok || !r.text) {
       throw kino.error('not_found', 'OtakusTV no entregó el episodio', {
         userMessage: 'No se pudo abrir este episodio en OtakusTV.'
@@ -10082,315 +10139,255 @@ registrarFuente({
   }
 });
 
-/* ---------- fuente: BeatZ-Anime (www.beatz-anime.net, descargas BD por su OpenList bz.beatz-anime.net) ---------- */
-/* v0.6.38 «El almacén»: los botones «Descargar» de las fichas /bd/
- * van en onclick (sonda v76) y su destino no es una nube de terceros
- * sino un OpenList propio (bz.beatz-anime.net, sonda v77) con API
- * JSON pública: /api/fs/list da las carpetas de series y los archivos
- * de cada una; /d/<ruta>/<archivo> sirve el .mkv DIRECTO con rangos
- * de bytes (206, sonda v78) — sin login, sin captcha, sin canje. */
+/* ---------- fuente: BeatZ-Anime (www.beatz-anime.net, el layout nuevo de fichas /bd /web /ova-peliculas) ---------- */
+/* v0.9.69 «EL RENACER»: el sitio se rediseñó de punta a punta y el
+ * almacén OpenList (bz.beatz-anime.net) DEJÓ de ser la puerta: su API
+ * murió (status 0 en cada home del Registro, pantalla colgada 20 s) y
+ * las fichas nuevas viven en el PROPIO WordPress. El mapa verificado
+ * contra el sitio vivo (y contra la extensión upstream, que peleó el
+ * mismo duelo):
+ *  - inicio: article.top-views-card (el Top de la semana, el marquee
+ *    repite cada tarjeta) y a.titulo-largo (recientes), paginado
+ *    /index.php?pagina=N
+ *  - catálogo: /lista-animes/ con ?buscar= y ?pagina=N (a[rel=next])
+ *  - fichas: /bd/<slug>, /web/<slug>, /ova-peliculas/<slug> (h1,
+ *    og:image, og:description)
+ *  - episodios: /pages-anime.php?fragmento=episodios&id=<slug> →
+ *    JSON {html} con la tabla de archivos; la celda 5 trae el enlace
+ *    de descarga DIRECTO (mp4/mkv del almacén /d/…), el número viaja
+ *    en el nombre (S02E01, E01, «5» al final).
+ * El póster del patrón /img/img-anime/<slug>/<slug>-port.jpg sigue
+ * siendo la regla del sitio (Kino lo baja él solo). La pantalla pide
+ * inicio y catálogo EN PARALELO, 9 s cada uno: nunca más la silla de
+ * 20 s esperando en fila al almacén muerto. */
 
 const BASE_BTZ = 'https://www.beatz-anime.net';
-const BTZ_API = 'https://bz.beatz-anime.net';
-const BTZ_RAIZ = 'BeatZ-Anime/Anime';
-const BTZ_SERIES = { t: 0, lista: null, fallo: 0 };
 const BTZ_EPS = {};
-const BTZ_FICHA = {};
 
-/* El número del episodio vive en el nombre de archivo
- * («[BeatZ-Anime] Bakemonogatari - 01 [BDRip …].mkv»). */
-function btzNumDe(nombre) {
-  const s = String(nombre || '');
-  let m = /-\s*(\d{1,4})\s*(?:\[|\()/.exec(s);
-  if (!m) m = /-\s*(\d{1,4})\s*$/.exec(s.replace(/\.[a-z0-9]{2,4}$/i, ''));
-  if (!m) m = /(?:^|[^0-9a-z])(\d{1,4})(?=[^0-9a-z]|$)/i.exec(s);
-  return m ? parseInt(m[1], 10) : 0;
-}
-
-function btzTituloDe(nombre) {
-  let t = String(nombre || '').replace(/\.[a-z0-9]{2,4}$/i, '');
-  t = t.replace(/\[[^\]]*\]/g, ' ').replace(/\([^)]*\)/g, ' ');
-  t = t.replace(/\s*-\s*$/, '').replace(/\s{2,}/g, ' ').trim();
-  return t || String(nombre || '');
-}
-
-function btzRutaDe(nombre) {
-  return BTZ_RAIZ + '/' + String(nombre || '').trim();
-}
-
-/* v0.6.43: los rangos de letras de las secciones de BeatZ. */
-const BTZ_RANGOS = [
-  { id: '09af', titulo: '0-9 · A-F' },
-  { id: 'gl', titulo: 'G-L' },
-  { id: 'mr', titulo: 'M-R' },
-  { id: 'sz', titulo: 'S-Z' }
-];
-function btzEnRango(nombre, id) {
-  const c = String(nombre || '').toLowerCase().replace(/[^a-z0-9]/g, '').charAt(0);
-  if (id === '09af') return /[0-9a-f]/.test(c) || !c;
-  if (id === 'gl') return /[g-l]/.test(c);
-  if (id === 'mr') return /[m-r]/.test(c);
-  return /[s-z]/.test(c) || (!/[0-9a-r]/.test(c) && !!c);
-}
-
-async function btzListar(ruta, pagina) {
-  const r = await traer(BTZ_API + '/api/fs/list', {
-    json: { path: '/' + ruta, page: pagina || 1, per_page: 200, refresh: false },
-    headers: { Referer: BTZ_API + '/' },
-    timeoutMs: 15000
+async function btzTraer(camino, timeoutMs) {
+  return await traer(BASE_BTZ + camino, {
+    headers: { Referer: BASE_BTZ + '/', 'User-Agent': UA },
+    timeoutMs: timeoutMs || 10000
   });
+}
+
+/* El camino limpio de una ficha: /bd/<slug>, /web/<slug> o
+ * /ova-peliculas/<slug> (sin origen, sin query). Cualquier otra cosa
+ * (navegación, redes) no es tarjeta. */
+function btzNormCamino(href) {
+  let c = String(href || '');
+  const i = c.indexOf(BASE_BTZ);
+  if (i === 0) c = c.slice(BASE_BTZ.length);
+  else {
+    const m = /^(?:https?:\/\/[^\/]+)?(\/.*)$/i.exec(c);
+    if (!m) return '';
+    c = m[1];
+  }
+  c = c.split(/[?#]/)[0].replace(/\/+$/, '');
+  if (!/^\/(?:bd|web|ova-peliculas)\/[a-z0-9-]+$/i.test(c)) return '';
+  return c;
+}
+
+function btzSlugDeCamino(camino) {
+  return String(camino || '').replace(/\/+$/, '').split('/').pop() || String(camino || '');
+}
+
+function btzPosterDeSlug(slug) {
+  return BASE_BTZ + '/img/img-anime/' + slug + '/' + slug + '-port.jpg';
+}
+
+function btzItemDe(camino, titulo) {
+  const slug = btzSlugDeCamino(camino);
+  return {
+    id: 'btz-' + slug,
+    ref: 'btz:' + camino,
+    title: String(titulo || slugATitulo(slug)).slice(0, 200),
+    kind: 'series',
+    poster: btzPosterDeSlug(slug),
+    badges: ['BeatZ-Anime']
+  };
+}
+
+/* El título de una tarjeta: alt/title de la imagen, el h1-h6 del
+ * bloque, un <strong>, la clase anime-card-title del catálogo o el
+ * texto plano del ancla — y si nada, el slug adivinado. */
+function btzTituloDeVentana(ventana, slug) {
+  const v = String(ventana || '');
+  const cands = [];
+  const tt = /\btitle\s*=\s*["']([^"']{2,200})["']/i.exec(v);
+  const al = /\balt\s*=\s*["']([^"']{2,200})["']/i.exec(v);
+  const h6 = /<h[1-6]\b[^>]*>([\s\S]{0,300}?)<\/h[1-6]>/i.exec(v);
+  const st = /<strong\b[^>]*>([\s\S]{0,300}?)<\/strong>/i.exec(v);
+  const ct = /class\s*=\s*["'][^"']*anime-card-title[^"']*["'][^>]*>([\s\S]{0,200}?)</i.exec(v);
+  if (tt) cands.push(tt[1]);
+  if (al) cands.push(al[1]);
+  if (h6) cands.push(h6[1]);
+  if (st) cands.push(st[1]);
+  if (ct) cands.push(ct[1]);
+  for (const cand of cands) {
+    const t = decHtml(String(cand).replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+    if (t && t.length >= 2 && !/^(?:ver|descargar|cargar|image|beatz|inicio|lista)/i.test(t)) return t.slice(0, 200);
+  }
+  const plain = v.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (plain && plain.length >= 2 && plain.length <= 140 && !/^[\d\s.]+$/.test(plain)) return plain.slice(0, 200);
+  return slugATitulo(slug);
+}
+
+/* Las tarjetas por anclas de sección. Con clase (titulo-largo para
+ * los recientes) o sin ella (el catálogo entero). */
+function btzItemsDeClase(html, clase, limite) {
+  const items = [];
+  const vistos = new Set();
+  const reA = /<a\b([^>]*)>([\s\S]{0,1200}?)<\/a>/gi;
+  let m;
+  while ((m = reA.exec(String(html || ''))) && items.length < (limite || 24)) {
+    const tag = m[1] || '';
+    if (clase && tag.indexOf(clase) < 0) continue;
+    const hM = /href\s*=\s*["']([^"']+)["']/i.exec(tag);
+    if (!hM) continue;
+    const camino = btzNormCamino(hM[1]);
+    if (!camino || vistos.has(camino)) continue;
+    vistos.add(camino);
+    items.push(btzItemDe(camino, btzTituloDeVentana(m[2], btzSlugDeCamino(camino))));
+  }
+  return items;
+}
+
+/* El Top de la semana: bloques article.top-views-card — el marquee
+ * repite cada tarjeta, el dedupe manda. */
+function btzItemsDeTop(html) {
+  const items = [];
+  const vistos = new Set();
+  const reB = /<article\b[^>]*top-views-card[\s\S]*?<\/article>/gi;
+  let m;
+  while ((m = reB.exec(String(html || ''))) && items.length < 12) {
+    const bloque = m[0];
+    const aM = /<a\b[^>]*href\s*=\s*["']([^"']+)["']/i.exec(bloque);
+    if (!aM) continue;
+    const camino = btzNormCamino(aM[1]);
+    if (!camino || vistos.has(camino)) continue;
+    const h3 = /<h3\b[^>]*>([\s\S]{0,300}?)<\/h3>/i.exec(bloque);
+    const img = /<img\b[^>]*>/i.exec(bloque);
+    let titulo = h3 ? limpio(h3[1]) : '';
+    if (!titulo && img) {
+      const alM = /\balt\s*=\s*["']([^"']{2,200})["']/i.exec(img[0]);
+      if (alM) titulo = decHtml(alM[1]).trim();
+    }
+    vistos.add(camino);
+    items.push(btzItemDe(camino, titulo));
+  }
+  return items;
+}
+
+/* La lista de archivos de una serie: el fragmento JSON de
+ * pages-anime.php trae la tabla con nombre, formato, tipo, tamaño y
+ * el enlace DIRECTO de descarga. Solo los reproductores (tipo video
+ * o formato mp4/mkv) son episodios. */
+async function btzFragmento(slug) {
+  const r = await btzTraer('/pages-anime.php?fragmento=episodios&id=' + encodeURIComponent(slug), 12000);
   if (!r.ok || !r.text) {
-    throw kino.error('unavailable', 'BeatZ: el almacén no respondió (status ' + r.status + ')', {
+    throw kino.error('unavailable', 'BeatZ: la lista de archivos no respondió (status ' + (r.status || 0) + ')', {
       userMessage: 'BeatZ-Anime no respondió. Revisa tu conexión o inténtalo en un rato.'
     });
   }
   let j = null;
   try { j = JSON.parse(r.text); } catch (e) { j = null; }
-  const data = j && j.data && Array.isArray(j.data.content) ? j.data.content : null;
-  if (!data) {
-    throw kino.error('unavailable', 'BeatZ: listado ilegible', {
-      userMessage: 'BeatZ-Anime no entregó su listado. Revisa tu conexión o inténtalo en un rato.'
+  const html = (j && typeof j.html === 'string') ? j.html : (r.text.indexOf('<tr') >= 0 ? r.text : '');
+  if (!html) {
+    throw kino.error('unavailable', 'BeatZ: la lista de archivos es ilegible', {
+      userMessage: 'BeatZ-Anime no entregó sus archivos. Inténtalo en un rato.'
     });
   }
-  return data;
+  return html;
 }
 
-/* El padrón de series: carpetas de /BeatZ-Anime/Anime, paginado de 200
- * (cache 10 minutos; con ~200 carpetas caben en 1-2 páginas). */
-async function btzSeries() {
-  if (BTZ_SERIES.lista && Date.now() - BTZ_SERIES.t < 10 * 60 * 1000) return BTZ_SERIES.lista;
-  /* v0.9.18 «La cuarentena del almacén»: cuando el almacén de BeatZ
-   * no responde (status 0, el Registro 22:55 lo mostró en CADA home),
-   * cada intento cuesta peticiones y segundos del tope de 60. Si el
-   * padrón acaba de fallar, 5 minutos sin reintentarlo: la fila de
-   * letras se omite rápido y el home viaja más desahogado. */
-  if (BTZ_SERIES.fallo && Date.now() - BTZ_SERIES.fallo < 5 * 60 * 1000) throw new Error('btz en cuarentena (el almacén no respondió hace poco)');
-  let out = [];
+function btzFilasDe(html) {
+  const filas = [];
+  const reR = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  let m;
+  while ((m = reR.exec(String(html || '')))) {
+    const celdas = [];
+    const reC = /<td\b[^>]*>([\s\S]*?)<\/td>/gi;
+    let c;
+    while ((c = reC.exec(m[1])) && celdas.length < 5) celdas.push(c[1]);
+    if (celdas.length < 5) continue;
+    const nombre = celdas[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const formato = celdas[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    const tipo = celdas[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    const tam = celdas[3].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const hrefM = /href\s*=\s*["']([^"']+)["']/i.exec(celdas[4]);
+    const url = hrefM ? decHtml(hrefM[1]).trim() : '';
+    if (!url || !/^https?:\/\//i.test(url)) continue;
+    if (tipo !== 'video' && formato !== 'mp4' && formato !== 'mkv') continue;
+    let num = 0;
+    let season = 1;
+    const sM = /S(\d{1,2})E(\d{1,3})/i.exec(nombre);
+    if (sM) {
+      /* ojo: S00 (OVA/especial) es temporada 0 DE VERDAD — el «|| 1»
+       * lo fundía con la temporada 1 y le robaba el número al
+       * episodio 1 (el test del renacer lo cazó). */
+      season = parseInt(sM[1], 10);
+      if (isNaN(season)) season = 1;
+      num = parseInt(sM[2], 10) || 0;
+    }
+    if (!num) {
+      const eM = /(?:^|[^a-z0-9])E(\d{1,3})(?![0-9])/i.exec(nombre);
+      if (eM) num = parseInt(eM[1], 10);
+    }
+    if (!num) {
+      const tM = /(\d{1,4})\s*(?:\[[^\]]*\]\s*)*$/.exec(nombre.trim());
+      if (tM) num = parseInt(tM[1], 10);
+    }
+    filas.push({ nombre: nombre, url: url, season: season, num: num, tam: tam, formato: formato });
+  }
+  /* El número del índice para el que no trae ninguno, y el orden
+   * natural de la tabla. */
+  for (let i = 0; i < filas.length; i++) if (!filas[i].num) filas[i].num = i + 1;
+  filas.sort(function (a, b) { return (a.season - b.season) || (a.num - b.num); });
+  return filas;
+}
+
+async function btzFilasDeCamino(camino) {
+  const filas = btzFilasDe(await btzFragmento(btzSlugDeCamino(camino)));
+  if (!filas.length) {
+    throw kino.error('not_found', 'BeatZ: sin archivos de video (slug ' + btzSlugDeCamino(camino) + ')', {
+      userMessage: 'Esta serie no tiene episodios publicados en BeatZ-Anime.'
+    });
+  }
+  return filas;
+}
+
+/* Los datos de la ficha (h1, og:image, og:description) del layout
+ * nuevo: una sola página por serie. */
+async function btzDatosDeFicha(camino) {
+  const slug = btzSlugDeCamino(camino);
+  const serie = { title: slugATitulo(slug) };
   try {
-    for (let p = 1; p <= 4; p++) {
-      const data = await btzListar(BTZ_RAIZ, p);
-      for (const x of data) {
-        const n = x && x.is_dir ? String(x.name || '').trim() : '';
-        if (n && out.indexOf(n) === -1) out.push(n);
-      }
-      if (data.length < 200) break;
+    const r = await btzTraer(camino, 9000);
+    if (r.ok && r.text) {
+      const h1 = /<h1\b[^>]*>([\s\S]{1,300}?)<\/h1>/i.exec(r.text);
+      if (h1) serie.title = limpio(h1[1]) || serie.title;
+      const og = /property\s*=\s*["']og:image["'][^>]*content\s*=\s*["']([^"']+)["']/i.exec(r.text) ||
+        /content\s*=\s*["']([^"']+)["'][^>]*property\s*=\s*["']og:image["']/i.exec(r.text);
+      if (og) serie.poster = decHtml(og[1]);
+      const des = /property\s*=\s*["']og:description["'][^>]*content\s*=\s*["']([^"']{10,600})["']/i.exec(r.text) ||
+        /name\s*=\s*["']description["'][^>]*content\s*=\s*["']([^"']{10,600})["']/i.exec(r.text);
+      if (des) serie.overview = decHtml(des[1]).slice(0, 400);
     }
-  } catch (eQ) {
-    BTZ_SERIES.fallo = Date.now();
-    throw eQ;
-  }
-  BTZ_SERIES.t = Date.now();
-  BTZ_SERIES.fallo = 0;
-  BTZ_SERIES.lista = out;
-  return out;
+  } catch (e) {}
+  if (!serie.poster) serie.poster = btzPosterDeSlug(slug);
+  return serie;
 }
 
-/* v0.6.40 «El retratista»: el listado del OpenList no trae thumbs, pero
- * el sitio guarda las portadas con patrón fijo /img/img-anime/<slug>/
- * <slug>-port.jpg (sonda v97: 4 de 5 slugs responden 200 image/jpeg; el
- * que no, cae al placeholder de Kino sin romper nada). Mismo slug que
- * btzFicha adivina para las fichas. v0.6.42: base opcional para las
- * secciones fuera de la carpeta Anime. */
-/* v0.6.52: el slug de un nombre de carpeta, en UNA función — la
- * sonda de las 20:46 le pasó a btzPosterDe el nombre crudo («3-gatsu
- * no Lion», con espacios) y todo dio 404; la pantalla real usa el
- * slug del handle y por eso sus portadas sí cargan. */
-function btzSlugDe(nombre) {
-  return String(nombre).toLowerCase().replace(/[.']/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-}
-
-function btzItemDe(nombre, base) {
-  const slug = btzSlugDe(nombre);
-  /* v0.6.50 «El retrato a su medida»: el patrón directo vuelve a ser
-   * la regla (en la 0.6.47 se veía de lujo y Kino lo baja él solo, sin
-   * el tope de 256 KB del image()); SOLO cuando el mapa de la web —
-   * en caché, sin peticiones — conoce el título bajo OTRO slug (una
-   * secuela cuyo folder no coincide) el póster viaja con handle y lo
-   * sirve la cadena del pintor. */
-  const urlDirecta = BASE_BTZ + '/img/img-anime/' + slug + '/' + slug + '-port.jpg';
-  let poster = urlDirecta;
-  try {
-    let mapa = BTZ_MAPA.pares;
-    if (!mapa.length) {
-      const g = JSON.parse(String(kino.storage.get('btzMapaWeb') || 'null'));
-      mapa = (g && g.pares) || [];
-    }
-    const nombreNorm = String(nombre).toLowerCase().replace(/[^a-z0-9]+/g, '');
-    for (const par of mapa) {
-      const tn = String(par.titulo || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-      let contradice = false;
-      if (tn === nombreNorm && par.slug !== slug) contradice = true;
-      /* «empieza igual» NO basta: «Goblin Slayer» no es «Goblin Slayer
-       * - Goblins Crown» (otra serie). Solo si lo que sobra es un
-       * marcador de secuela (2nd Season, II, película…) se cruza. */
-      if (!contradice && tn.length >= 8 && nombreNorm.length >= 8 && (tn.indexOf(nombreNorm) === 0 || nombreNorm.indexOf(tn) === 0)) {
-        const largo = tn.length > nombreNorm.length ? tn : nombreNorm;
-        const resto = largo.slice(Math.min(tn.length, nombreNorm.length));
-        if (/(season|temporada|movie|pelicula|ova|especial|^part)/.test(resto) || /^[0-9]+$/.test(resto) || /^[ivxl]+m?$/.test(resto) || /^[0-9]*(nd|rd|st|th)/.test(resto)) contradice = true;
-      }
-      if (contradice) {
-        poster = { source: 'plugin', handle: 'btz-poster-' + slug };
-        break;
-      }
-    }
-  } catch (eM) {}
-  return {
-    id: 'btz-' + String(nombre).toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-    ref: 'btz:' + (base || BTZ_RAIZ) + '/' + String(nombre || '').trim(),
-    title: String(nombre),
-    kind: 'series',
-    poster: poster,
-    badges: ['BeatZ-Anime']
-  };
-}
-
-/* v0.6.48/49 «El pintor de BeatZ»: el mapa de la web — pares título→slug
- * de todas las fichas /bd/. Desde la 0.6.49 se cosecha de /lista-animes/
- * (una página con las ~240 fichas); el inicio y sus páginas quedan de
- * respaldo, con lector externo si el muro de Cloudflare corta. Es lo
- * que permite rescatar el póster de las secuelas, cuyo slug verdadero
- * el patrón no adivina. Caché 24 h en memoria y en kino.storage. */
-var BTZ_MAPA = { t: 0, pares: [] };
-
-async function btzMapaWeb() {
-  /* v0.6.53: un mapa FLACO (el muro dejó pasar solo el inicio, 14
-   * fichas) no se guarda a disco y su caché en memoria es corta —
-   * si no, un mal rato de Cloudflare nos dejaba 14 fichas por 24 h
-   * (log 20:52: la 2nd Season sin rescate por mapa flaco). */
-  const COMPLETO = 40;
-  const ttlMem = BTZ_MAPA.ttl || 24 * 60 * 60 * 1000;
-  if (BTZ_MAPA.pares.length && Date.now() - BTZ_MAPA.t < ttlMem) return BTZ_MAPA.pares;
-  let guardado = null;
-  try { guardado = JSON.parse(String(kino.storage.get('btzMapaWeb') || 'null')); } catch (eG) { guardado = null; }
-  if (guardado && guardado.pares && guardado.pares.length >= COMPLETO && Date.now() - (guardado.t || 0) < 24 * 60 * 60 * 1000) {
-    BTZ_MAPA.t = guardado.t || 0;
-    BTZ_MAPA.pares = guardado.pares;
-    return BTZ_MAPA.pares;
-  }
-  const pares = [];
-  const vistos = {};
-  /* Cosecha HTML: cada <a href="…/bd/slug.html"> con su título en el
-   * atributo alt/title de la imagen interior (así arma la lista de
-   * animes) o, en su defecto, en el texto del enlace. */
-  function cosechar(text) {
-    let nuevas = 0;
-    const reA = /<a[^>]+href="[^"]*\/bd\/([a-z0-9-]+)\.html"[^>]*>([\s\S]{0,600}?)<\/a>/gi;
-    let mA;
-    while ((mA = reA.exec(text))) {
-      const slug = mA[1];
-      if (vistos[slug]) continue;
-      let titulo = '';
-      const mAlt = /alt="([^"]{2,140})"/.exec(mA[2]) || /title="([^"]{2,140})"/.exec(mA[2]);
-      if (mAlt) titulo = decHtml(mAlt[1]).trim();
-      if (!titulo) titulo = decHtml(String(mA[2]).replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
-      if (titulo && titulo.length >= 2) {
-        vistos[slug] = titulo;
-        pares.push({ slug: slug, titulo: titulo });
-        nuevas++;
-      }
-    }
-    return nuevas;
-  }
-  /* Cosecha Markdown (respaldo por lector externo cuando el muro de
-   * Cloudflare le cierra la puerta a kino.fetch: el título viaja justo
-   * antes del «](…/bd/slug.html)»). */
-  function cosecharMd(text) {
-    let nuevas = 0;
-    const reM = /[^)\[\]\n]{2,140}\]\(https?:\/\/[^)]*\/bd\/([a-z0-9-]+)\.html\)/gi;
-    let mM;
-    while ((mM = reM.exec(text))) {
-      const slug = mM[1];
-      if (vistos[slug]) continue;
-      const titulo = decHtml(mM[0].slice(0, mM[0].indexOf(']('))).replace(/Image \d+:\s*/g, '').replace(/\s+/g, ' ').replace(/^[:#\s!]+/, '').trim();
-      if (titulo && titulo.length >= 2) {
-        vistos[slug] = titulo;
-        pares.push({ slug: slug, titulo: titulo });
-        nuevas++;
-      }
-    }
-    return nuevas;
-  }
-  async function pedirYcosechar(url) {
-    let r = await traer(url, { timeoutMs: 12000 });
-    if (r.ok && r.text && r.text.indexOf('/bd/') >= 0) return cosechar(r.text);
-    const lectores = ['https://r.jina.ai/' + url, 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(url)];
-    let nuevas = 0;
-    for (let i = 0; i < lectores.length; i++) {
-      let rj = null;
-      try { rj = await traer(lectores[i], { timeoutMs: i === 0 ? 25000 : 12000 }); } catch (eJ) { rj = null; }
-      if (rj && rj.ok && rj.text && rj.text.indexOf('/bd/') >= 0) {
-        nuevas = cosechar(rj.text);
-        if (!nuevas) nuevas = cosecharMd(rj.text);
-        if (nuevas) break;
-      }
-    }
-    return nuevas;
-  }
-  /* La LISTA de animes primero: una sola página con las ~240 fichas
-   * (descubierto el 10-nov: el inicio y sus /page/N/ quedaron detrás
-   * del muro y el mapa cosechó 0). El inicio queda de respaldo. */
-  let nuevas = await pedirYcosechar(BASE_BTZ + '/lista-animes/');
-  if (!nuevas) nuevas = await pedirYcosechar(BASE_BTZ + '/');
-  for (let p = 2; pares.length < 40 && p <= 12; p++) {
-    nuevas = await pedirYcosechar(BASE_BTZ + '/page/' + p + '/');
-    if (!nuevas) break;
-  }
-  /* v0.6.57 «El mapa del almacén»: si la web sigue tras el muro (log
-   * 23:31: jina + espejo = 14 fichas flacas), el padrón del almacén
-   * OpenList — que responde 200 SIEMPRE, 258 series por letras —
-   * completa el mapa: cada carpeta «Nombre» da el par
-   * {slug: btzSlugDe(nombre), titulo: nombre}. Los pares cosechados
-   * de la web van primero (su slug es el verdadero); el almacén solo
-   * llena lo que falta. Con el almacén el mapa nace completo (~258)
-   * aunque Cloudflare no abra. */
-  if (pares.length < COMPLETO) {
-    try {
-      const series = await btzSeries();
-      let delAlmacen = 0;
-      for (const n of series) {
-        const slug = btzSlugDe(n);
-        if (!slug || vistos[slug]) continue;
-        vistos[slug] = n;
-        pares.push({ slug: slug, titulo: n });
-        delAlmacen++;
-      }
-      if (delAlmacen) log('btz mapa: +' + delAlmacen + ' pares del almacén (total ' + pares.length + ')');
-    } catch (eA) {
-      log('btz mapa: el almacén no completó (' + ((eA && eA.message) || String(eA)).slice(0, 80) + ')');
-    }
-  }
-  if (pares.length) {
-    const completo = pares.length >= COMPLETO;
-    BTZ_MAPA.ttl = completo ? 24 * 60 * 60 * 1000 : 30 * 60 * 1000;
-    BTZ_MAPA.t = Date.now();
-    BTZ_MAPA.pares = pares;
-    if (completo) {
-      try { kino.storage.set('btzMapaWeb', JSON.stringify({ t: BTZ_MAPA.t, pares: pares })); } catch (eS) {}
-    }
-    log('btz mapa web: ' + pares.length + ' fichas cosechadas' + (completo ? '' : ' (flaco — se vuelve a intentar en 30 min)'));
-  }
-  return pares;
-}
-
-/* La cadena del pintor: patrón → ficha → mapa de la web. Con cuarentena
- * de 24 h para los slugs que no tienen imagen en ninguna parte. */
+/* El pintor del handle «btz-poster-<slug>»: el patrón del sitio, sin
+ * más cadenas (la ficha vieja /bd/<slug>.html murió con el layout
+ * anterior). Sirve de respaldo para los pósters servidos. */
 async function btzPosterDe(slug) {
-  /* La cuarentena viaja con la versión: cada versión nueva la borra,
-   * para que un arreglo no quede preso 24 h de los fallos anteriores
-   * (lección del sondeo 20:39: «póster en cuarentena» para todos). */
-  let mal = null;
-  try { mal = JSON.parse(String(kino.storage.get('btzPosterMal') || 'null')); } catch (eM) { mal = null; }
-  if (!mal || mal.v !== VERSION || typeof mal.mal !== 'object' || !mal.mal) mal = { v: VERSION, mal: {} };
-  const malMapa = mal.mal;
-  if (malMapa[slug] && Date.now() - malMapa[slug] < 24 * 60 * 60 * 1000) {
-    throw kino.error('unavailable', 'BeatZ: póster en cuarentena');
-  }
-  const directo = BASE_BTZ + '/img/img-anime/' + slug + '/' + slug + '-port.jpg';
+  const directo = btzPosterDeSlug(slug);
   let r = null;
   try {
     r = await kino.fetch(directo, { headers: { Referer: BASE_BTZ + '/', 'User-Agent': UA }, timeoutMs: 9000, maxBytes: 262145 });
-  } catch (eF) { r = null; log('btz póster «' + slug + '»: patrón EXCEPCIÓN ' + ((eF && eF.message) || String(eF))); }
-  if (r && (r.status !== 200 || r.truncated === true)) log('btz póster «' + slug + '»: patrón status ' + (r && r.status) + (r && r.truncated === true ? ' (pesa más del tope de 256 KB)' : ''));
+  } catch (eF) { r = null; }
   if (r && r.status === 200 && r.truncated !== true) {
     const ct = String((r.headers && (r.headers['content-type'] || r.headers['Content-Type'])) || '');
     if (!/text\/html/i.test(ct)) {
@@ -10399,76 +10396,7 @@ async function btzPosterDe(slug) {
       if (bytes) return { bytes: bytes, mime: /png/i.test(ct) ? 'image/png' : (/webp/i.test(ct) ? 'image/webp' : 'image/jpeg') };
     }
   }
-  const nombre = slug.replace(/-/g, ' ');
-  const nombreNorm = nombre.toLowerCase().replace(/[^a-z0-9]+/g, '');
-  const fichas = [BASE_BTZ + '/bd/' + slug + '.html'];
-  try {
-    const mapa = await btzMapaWeb();
-    for (const par of mapa) {
-      const tituloNorm = String(par.titulo || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-      if (tituloNorm.length >= 4 && (tituloNorm.indexOf(nombreNorm) >= 0 || (nombreNorm.length >= 4 && nombreNorm.indexOf(tituloNorm) >= 0))) {
-        fichas.push(BASE_BTZ + '/bd/' + par.slug + '.html');
-      }
-    }
-  } catch (eMap) {}
-  for (const ficha of fichas) {
-    let r2 = null;
-    try {
-      r2 = await traer(ficha, { headers: { Referer: BASE_BTZ + '/' }, timeoutMs: 10000 });
-    } catch (eF2) { r2 = null; }
-    if (!r2 || !r2.ok || !r2.text) { log('btz póster «' + slug + '»: ficha sin cuerpo ' + ficha + ' (status ' + (r2 && r2.status) + (r2 && r2.error ? ' — ' + r2.error.message : '') + ')'); continue; }
-    const og = /<meta property="og:image" content="([^"]+)"/i.exec(r2.text) || /<meta content="([^"]+)" property="og:image"/i.exec(r2.text);
-    if (!og || !og[1]) { log('btz póster «' + slug + '»: ficha sin og:image ' + ficha); continue; }
-    let r3 = null;
-    try {
-      r3 = await kino.fetch(og[1], { headers: { Referer: BASE_BTZ + '/', 'User-Agent': UA }, timeoutMs: 9000, maxBytes: 262145 });
-    } catch (eF3) { r3 = null; log('btz póster «' + slug + '»: og:image EXCEPCIÓN ' + ((eF3 && eF3.message) || String(eF3))); }
-    if (r3 && (r3.status !== 200 || r3.truncated === true)) log('btz póster «' + slug + '»: og:image status ' + (r3 && r3.status) + (r3 && r3.truncated === true ? ' (pesa más del tope de 256 KB)' : ''));
-    if (r3 && r3.status === 200 && r3.truncated !== true) {
-      const ct3 = String((r3.headers && (r3.headers['content-type'] || r3.headers['Content-Type'])) || '');
-      if (!/text\/html/i.test(ct3)) {
-        let bytes3 = '';
-        try { bytes3 = r3.base64(); } catch (eB3) { bytes3 = ''; }
-        if (bytes3) {
-          log('btz póster «' + slug + '»: rescatado de ' + ficha);
-          return { bytes: bytes3, mime: /png/i.test(ct3) ? 'image/png' : (/webp/i.test(ct3) ? 'image/webp' : 'image/jpeg') };
-        }
-      }
-    }
-  }
-  try {
-    malMapa[slug] = Date.now();
-    kino.storage.set('btzPosterMal', JSON.stringify({ v: VERSION, mal: malMapa }));
-  } catch (eQ) {}
-  log('btz póster «' + slug + '»: ni el patrón, ni la ficha, ni el mapa lo dieron — placeholder honesto');
-  throw kino.error('unavailable', 'BeatZ no entregó la imagen');
-}
-
-/* Ficha web: og:image y og:description de /bd/<slug>.html (el slug se
- * adivina del nombre de carpeta; si no existe la ficha, la serie va
- * sin póster y sin sinopsis — honesto). */
-async function btzFicha(nombre) {
-  if (Object.prototype.hasOwnProperty.call(BTZ_FICHA, nombre)) return BTZ_FICHA[nombre];
-  const slug = String(nombre).toLowerCase().replace(/[.']/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  let out = null;
-  try {
-    const r = await traer(BASE_BTZ + '/bd/' + slug + '.html', { headers: { Referer: BASE_BTZ + '/' }, timeoutMs: 10000 });
-    if (r.ok && r.text) {
-      out = {};
-      const og = /<meta property="og:image" content="([^"]+)"/i.exec(r.text);
-      if (og) out.poster = og[1];
-      const sin = /<meta (?:property="og:description"|name="description") content="([^"]+)"/i.exec(r.text);
-      if (sin) out.overview = decHtml(sin[1]).slice(0, 400);
-    }
-  } catch (e) {}
-  BTZ_FICHA[nombre] = out;
-  return out;
-}
-
-function btzVideosDe(data) {
-  const vids = (data || []).filter((x) => x && !x.is_dir && /\.(mkv|mp4|avi|mov|wmv|mpg|flv)$/i.test(String(x.name || '')));
-  vids.sort((a, b) => (btzNumDe(a.name) - btzNumDe(b.name)) || String(a.name).localeCompare(String(b.name)));
-  return vids.map((x) => String(x.name));
+  throw kino.error('unavailable', 'BeatZ: el patrón no entregó el póster (slug ' + slug + ', status ' + (r && r.status) + ')');
 }
 
 registrarFuente({
@@ -10479,157 +10407,113 @@ registrarFuente({
     const texto = String(q || '').trim().slice(0, 100);
     if (texto.length < 2) return [];
     try {
-      const series = await btzSeries();
-      return series.filter((n) => titulosParecen(texto, n)).map(btzItemDe).slice(0, 25);
+      const r = await btzTraer('/lista-animes/?buscar=' + encodeURIComponent(texto), 10000);
+      if (!r.ok || !r.text) return [];
+      return btzItemsDeClase(r.text, null, 25);
     } catch (e) {
-      log('btz buscar', (e && e.message) || String(e));
+      log('btz buscar', (e && e.message) || e);
       return [];
     }
   },
 
   async portada(solo) {
-    let defs = [
-      { id: 'btz-catalogo', titulo: 'Catálogo BD · BeatZ-Anime', ref: 'btz-catalogo' }
-    ];
-    if (solo === true) {
-      const nucleo = NUCLEO_TODAS.btz;
-      if (nucleo) defs = defs.filter(function (d) { return nucleo.indexOf(d.id) >= 0; });
-    }
-    const data = await btzListar(BTZ_RAIZ, 1);
-    const items = data.filter((x) => x && x.is_dir).map((x) => btzItemDe(String(x.name || '').trim())).filter((x) => x.title).slice(0, 24);
-    if (!items.length) return [];
-    const filas = [{ id: defs[0].id, title: defs[0].titulo, ref: defs[0].ref, items: items }];
-    /* v0.6.42: los hermanos de la carpeta Anime en la raíz del almacén
-     * (Películas, OVA…), si los hay. La sonda del teléfono (log v0.6.42)
-     * mostró que la raíz solo tiene «Anime» — por eso la 0.6.43 añade
-     * las secciones de letras de abajo. */
-    try {
-      const raiz = await btzListar('BeatZ-Anime', 1);
-      const otros = raiz.filter((x) => x && x.is_dir && String(x.name || '').trim() !== 'Anime').slice(0, 4);
-      for (const o of otros) {
-        const nombre = String(o.name || '').trim();
-        if (!nombre) continue;
-        const ruta = 'BeatZ-Anime/' + nombre;
-        const d2 = await btzListar(ruta, 1);
-        const its = d2.filter((x) => x && x.is_dir).map((x) => btzItemDe(String(x.name || '').trim(), ruta)).filter((x) => x.title).slice(0, 24);
-        if (its.length) {
-          filas.push({
-            id: 'btz-sec-' + nombre.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-            title: nombre + ' · BeatZ-Anime',
-            ref: 'btz-raiz:' + ruta,
-            items: its
-          });
+    /* v0.6.44 de por medio: las filas aparecen SIEMPRE, también en la
+     * vista de fuente única — el nucleo solo decide el orden. */
+    void solo;
+    const tareas = [
+      (async () => {
+        const r = await btzTraer('/', 9000);
+        if (!r.ok || !r.text) {
+          log('btz inicio: ' + motivoDeR(r));
+          return null;
         }
-      }
-    } catch (e) {
-      log('btz secciones', (e && e.message) || String(e));
-    }
-    /* v0.6.43: secciones por letras, servidas del padrón cacheado —
-     * cero peticiones extra y cada fila con su «Ver más» que pagina
-     * dentro de su rango. */
-    /* v0.6.44: las letras aparecen SIEMPRE — la captura del teléfono
-     * mostró que con «solo !== true» no se veían en la vista de fuente
-     * única, que es la que de verdad usa la gente. */
-    try {
-      const series = await btzSeries();
-      for (const rango of BTZ_RANGOS) {
-        const enRango = series.filter((n) => btzEnRango(n, rango.id));
-        if (!enRango.length) continue;
-        filas.push({
-          id: 'btz-letra-' + rango.id,
-          title: rango.titulo + ' · BeatZ-Anime',
-          ref: 'btz-letra:' + rango.id,
-          items: enRango.slice(0, 24).map((n) => btzItemDe(n))
-        });
-      }
-    } catch (e2) {
-      log('btz letras', (e2 && e2.message) || String(e2));
-    }
+        const filas = [];
+        const tops = btzItemsDeTop(r.text);
+        const recientes = btzItemsDeClase(r.text, 'titulo-largo', 24);
+        if (tops.length) filas.push({ id: 'btz-top', title: 'Top de la semana · BeatZ-Anime', ref: 'btz-top', items: tops.slice(0, 12) });
+        if (recientes.length) filas.push({ id: 'btz-recientes', title: 'Recientes · BeatZ-Anime', ref: 'btz-recientes', items: recientes.slice(0, 24) });
+        return filas;
+      })(),
+      (async () => {
+        const r = await btzTraer('/lista-animes/', 9000);
+        if (!r.ok || !r.text) {
+          log('btz catálogo: ' + motivoDeR(r));
+          return null;
+        }
+        const items = btzItemsDeClase(r.text, null, 24);
+        if (!items.length) log('btz catálogo: ' + r.text.length + ' letras sin una tarjeta');
+        return items.length ? { id: 'btz-catalogo', title: 'Catálogo · BeatZ-Anime', ref: 'btz-catalogo', items: items } : null;
+      })()
+    ];
+    const rtas = await Promise.all(tareas.map((t) => t.catch((e) => { log('btz fila', (e && e.message) || e); return null; })));
+    const filas = [];
+    const home = rtas[0];
+    if (Array.isArray(home)) for (const f of home) if (f) filas.push(f);
+    if (rtas[1]) filas.push(rtas[1]);
     return filas;
   },
 
   async hoja(ref, cursor) {
-    const s = String(ref || '');
-    if (s.indexOf('btz-letra:') === 0) {
-      /* v0.6.43: paginado dentro del rango de letras, desde el padrón
-       * cacheado (sin peticiones al almacén). */
-      const id = s.slice('btz-letra:'.length);
-      const rango = BTZ_RANGOS.filter((r) => r.id === id)[0];
-      if (!rango) return null;
-      const series = await btzSeries();
-      const enRango = series.filter((n) => btzEnRango(n, id));
-      const off = Math.max(0, parseInt(String(cursor || '0'), 10) || 0);
-      const items = enRango.slice(off, off + 60).map((n) => btzItemDe(n));
-      return { items: items, next: off + 60 < enRango.length ? String(off + 60) : null };
+    const num = Math.max(1, parseInt(String(cursor || '1'), 10) || 1);
+    if (ref === 'btz-recientes') {
+      const r = await btzTraer(num > 1 ? '/index.php?pagina=' + num : '/', 9000);
+      if (!r.ok || !r.text) {
+        throw kino.error('unavailable', 'BeatZ: el catálogo no respondió (status ' + (r.status || 0) + ')', {
+          userMessage: 'BeatZ-Anime no respondió. Revisa tu conexión o inténtalo en un rato.'
+        });
+      }
+      const items = btzItemsDeClase(r.text, 'titulo-largo', 40);
+      return { items: items, next: items.length >= 20 ? String(num + 1) : null };
     }
-    const esRaiz = s.indexOf('btz-raiz:') === 0;
-    if (ref !== 'btz-catalogo' && !esRaiz) return null;
-    const ruta = esRaiz ? s.slice('btz-raiz:'.length) : BTZ_RAIZ;
-    const pag = parseInt(String(cursor || '1'), 10) || 1;
-    const data = await btzListar(ruta, pag);
-    const items = data.filter((x) => x && x.is_dir).map((x) => btzItemDe(String(x.name || '').trim(), ruta)).filter((x) => x.title).slice(0, 60);
-    return { items: items, next: data.length >= 200 ? String(pag + 1) : null };
+    if (ref === 'btz-catalogo') {
+      const r = await btzTraer('/lista-animes/' + (num > 1 ? '?pagina=' + num : ''), 9000);
+      if (!r.ok || !r.text) {
+        throw kino.error('unavailable', 'BeatZ: el catálogo no respondió (status ' + (r.status || 0) + ')', {
+          userMessage: 'BeatZ-Anime no respondió. Revisa tu conexión o inténtalo en un rato.'
+        });
+      }
+      const items = btzItemsDeClase(r.text, null, 40);
+      const hayNext = /\brel\s*=\s*["']next["']/i.test(r.text) || items.length >= 20;
+      return { items: items, next: hayNext ? String(num + 1) : null };
+    }
+    return null;
   },
 
-  async detalle(ruta) {
-    const partes = String(ruta).split('/');
-    const nombre = partes[partes.length - 1] || String(ruta);
-    const serie = { title: nombre };
-    const ficha = await btzFicha(nombre);
-    if (ficha) {
-      if (ficha.poster) serie.poster = ficha.poster;
-      if (ficha.overview) serie.overview = ficha.overview;
-    }
-    return serie;
+  async detalle(camino) {
+    return await btzDatosDeFicha(camino);
   },
 
-  async episodios(ruta) {
-    const data = await btzListar(ruta, 1);
-    const nombres = btzVideosDe(data);
-    if (!nombres.length) {
-      throw kino.error('not_found', 'BeatZ: carpeta sin videos', {
-        userMessage: 'Esta serie no tiene episodios publicados en BeatZ-Anime.'
-      });
-    }
-    BTZ_EPS[ruta] = nombres;
-    const lista = nombres.map((x, i) => {
-      const n = btzNumDe(x) || (i + 1);
-      return { season: 1, number: n, ref: 'btz:' + ruta + ':' + n, title: btzTituloDe(x) };
+  async episodios(camino) {
+    const filas = await btzFilasDeCamino(camino);
+    BTZ_EPS[camino] = filas;
+    const lista = filas.map(function (x) {
+      return { season: x.season, number: x.num, ref: 'btz:' + camino + ':' + x.num, title: x.nombre.slice(0, 200) };
     });
-    const partes = String(ruta).split('/');
-    const nombre = partes[partes.length - 1] || String(ruta);
-    const serie = { title: nombre };
-    const ficha = await btzFicha(nombre);
-    if (ficha) {
-      if (ficha.poster) serie.poster = ficha.poster;
-      if (ficha.overview) serie.overview = ficha.overview;
-
-    }
-    log('btz ficha «' + nombre + '»: ' + lista.length + ' archivo(s) del almacén');
+    const serie = await btzDatosDeFicha(camino);
+    log('btz ficha «' + serie.title + '»: ' + lista.length + ' archivo(s) del catálogo web');
     return { series: serie, episodes: lista };
   },
 
-  async resolver(ruta, n, idx) {
+  async resolver(camino, n, idx) {
     const num = n || 1;
-    let nombres = BTZ_EPS[ruta];
-    if (!nombres || !nombres.length) {
-      const data = await btzListar(ruta, 1);
-      nombres = btzVideosDe(data);
-      BTZ_EPS[ruta] = nombres;
+    let filas = BTZ_EPS[camino];
+    if (!filas || !filas.length) {
+      filas = await btzFilasDeCamino(camino);
+      BTZ_EPS[camino] = filas;
     }
-    let nombre = '';
-    for (const x of nombres) if (btzNumDe(x) === num) { nombre = x; break; }
-    if (!nombre) nombre = nombres[Math.min(num, nombres.length) - 1] || '';
-    if (!nombre) {
+    let fila = null;
+    for (const x of filas) if (x.num === num) { fila = x; break; }
+    if (!fila) fila = filas[Math.min(num, filas.length) - 1];
+    if (!fila) {
       throw kino.error('not_found', 'BeatZ: episodio ausente', {
-        userMessage: 'No se encontró ese episodio en el almacén de BeatZ-Anime.'
+        userMessage: 'No se encontró ese episodio en BeatZ-Anime.'
       });
     }
-    const url = BTZ_API + '/d/' + ruta + '/' + encodeURIComponent(nombre);
-    log('btz resolve «' + nombre + '» (el almacén)');
-    return { url: url, label: 'BeatZ-Anime', headers: { 'User-Agent': UA } };
+    log('btz resolve «' + fila.nombre + '» (descarga directa del sitio)');
+    return { url: fila.url, label: 'BeatZ-Anime', headers: { 'User-Agent': UA, Referer: BASE_BTZ + '/' } };
   }
 });
+
 
 /* ---------- fuente: NekoStream ---------- */
 
@@ -10848,6 +10732,28 @@ function nksInfoSerie(html) {
   const serie = {};
   const h1 = /<h1[^>]*>([\s\S]{1,300}?)<\/h1>/i.exec(src);
   if (h1) serie.title = limpio(h1[1]).slice(0, 200);
+  /* v0.9.69 «EL TITULO RESCATADO»: el Registro confesó «ficha sin
+   * título» (153332, 129068) dos veces con las fichas PERFECTAS en
+   * el catálogo y sanas por fuera — el cuerpo que llegó al teléfono
+   * venía a medias y el h1 no estaba. La cadena de rescate: og:title,
+   * el rótulo «Título» del panel de datos (el layout nuevo de las
+   * fichas lo trae como etiqueta + valor) y el conteo de episodios
+   * como última luz. Si ni así, el log dice QUÉ llegó. */
+  if (!serie.title) {
+    const ogt = /property\s*=\s*["']og:title["'][^>]*content\s*=\s*["']([^"']{2,200})["']/i.exec(src) ||
+      /content\s*=\s*["']([^"']{2,200})["'][^>]*property\s*=\s*["']og:title["']/i.exec(src);
+    if (ogt) serie.title = limpio(ogt[1]).slice(0, 200);
+  }
+  if (!serie.title) {
+    const eti = /T[íi]tulo[\s\S]{0,120}?>([^<>]{2,200})</i.exec(src);
+    if (eti) {
+      const t = limpio(eti[1]);
+      if (t && t.length >= 2 && !/^t[íi]tulo$/i.test(t)) serie.title = t.slice(0, 200);
+    }
+  }
+  if (!serie.title) {
+    log('nks ficha: sin título ni rescate (' + src.length + ' letras, arranque: ' + src.slice(0, 100).replace(/\s+/g, ' ') + ')');
+  }
   const ogd = /property\s*=\s*["']og:description["'][^>]*content\s*=\s*["']([^"']*)["']/i.exec(src)
     || /content\s*=\s*["']([^"']*)["'][^>]*property\s*=\s*["']og:description["']/i.exec(src);
   const parr = /<p[^>]*>([\s\S]{1,1200}?)<\/p>/i.exec(src);
@@ -11800,7 +11706,42 @@ async function nksApiPlay(id, num) {
      * segundo proveedor, y vuela solo: el caso bueno (espanol en los
      * dos primeros, el tipico anikoto/reanime) entrega SIN esperarlo. */
     if (i === 1 && resto.length && !promesaProbe) {
-      promesaProbe = nksProbarProveedores(endpoint, vidId, vidEp, resto).catch(function () { return null; });
+      /* v0.9.69 «EL SONDEO AHORRADO»: el Registro confesó resolves de
+       * 28-33 s en episodios SANOS: la ráfaga de 10 POSTs del probe
+       * llenaba el dique de las 60 peticiones y las sondas del BUEN
+       * proveedor (video/m3u8/variante/segmento) pagaban pausas de 8 s
+       * una tras otra (anikoto ABIERTO 17 s después de su 200). Si el
+       * segundo proveedor ya confesó español (pista es, ass
+       * convertible o spanishHls) o un mp4, el probe NO se dispara:
+       * su respuesta no cambia NADA del reparto (el relevo entrega
+       * ya) y sus 10 POSTs solo empantan el dique. Si no contestó en
+       * 2,5 s o contestó sin nada, el probe vuela igual que siempre:
+       * el caso malo conserva su carrera en paralelo. */
+      let saltaProbe = false;
+      if (promesaSegundo && typeof kino.sleep === 'function') {
+        try {
+          const rSeg = await Promise.race([
+            promesaSegundo,
+            kino.sleep(2500).then(function () { return null; })
+          ]);
+          if (rSeg) {
+            try {
+              const jSeg = JSON.parse(String(rSeg.text || ''));
+              if (jSeg && typeof jSeg === 'object') {
+                const sSeg = nksSubsUtiles(jSeg);
+                const tipoSeg = jSeg.type ? String(jSeg.type) : '';
+                const conEs = !!((sSeg && (sSeg.utiles.length || (sSeg.convertibles && sSeg.convertibles.length))) || jSeg.spanishHls);
+                if (conEs || tipoSeg === 'mp4') {
+                  saltaProbe = true;
+                  promesaSegundo = rSeg; /* el bucle lo procesa ya resuelto */
+                  log('nks probe del resto: SALTO (el segundo ya trae ' + (tipoSeg === 'mp4' ? 'mp4' : 'espanol') + ' — no gasto los 10 POSTs del dique)');
+                }
+              }
+            } catch (eSeg) { /* cuerpo ilegible: el probe vuela */ }
+          }
+        } catch (eG) { /* el segundo reventó: el probe vuela */ }
+      }
+      if (!saltaProbe) promesaProbe = nksProbarProveedores(endpoint, vidId, vidEp, resto).catch(function () { return null; });
     }
     const saltos = [];
     for (let vuelta = 0; vuelta < 3 && intentos < 14 && Date.now() < topeReloj; vuelta++) {
@@ -14978,62 +14919,53 @@ async function action(key) {
     return { message: 'Sondeo donghua: ' + partes.join(' · ') + '. Mándame el Registro (Ajustes ▸ Registro de AniJing) y con eso afino las dos fuentes.' };
   }
   if (key === 'btzSonda') {
-    /* v0.6.45 «El sondeo del almacén»: diagnóstico de BeatZ desde el
-     * teléfono de verdad — raíz, padrón página por página, letras y
-     * pósters de muestra. Todo al log; el mensaje es solo el resumen. */
+    /* v0.9.69 «El sondeo del renacer»: diagnóstico de BeatZ contra el
+     * layout nuevo — inicio (top + recientes), catálogo, el fragmento
+     * de episodios de una serie de muestra y su póster. Todo al log. */
     const partes = [];
+    let slugMuestra = '';
     try {
-      const raiz = await btzListar('BeatZ-Anime', 1);
-      const nombresRaiz = raiz.map((x) => (x && x.is_dir ? '[D] ' : '[f] ') + String((x && x.name) || '')).slice(0, 12);
-      log('sonda btz raiz: ' + raiz.length + ' entradas -> ' + nombresRaiz.join(' | '));
-      partes.push('raíz ' + raiz.length);
-    } catch (eR) {
-      log('sonda btz raiz FALLO: ' + ((eR && eR.message) || String(eR)));
-      partes.push('raíz FALLO');
+      const r = await btzTraer('/', 10000);
+      const tops = r.ok && r.text ? btzItemsDeTop(r.text) : [];
+      const recientes = r.ok && r.text ? btzItemsDeClase(r.text, 'titulo-largo', 24) : [];
+      if (tops.length) slugMuestra = btzSlugDeCamino(tops[0].ref.slice(4));
+      if (!slugMuestra && recientes.length) slugMuestra = btzSlugDeCamino(recientes[0].ref.slice(4));
+      log('sonda btz inicio: ' + (r.status || 'sin estado') + ' · ' + (r.text ? r.text.length : 0) + ' letras · top ' + tops.length + ' · recientes ' + recientes.length + (tops.length ? ' (1º: ' + tops[0].title + ')' : ''));
+      partes.push('inicio ' + (r.ok ? 'OK' : 'FALLO') + ' (top ' + tops.length + ', recientes ' + recientes.length + ')');
+    } catch (eH) {
+      log('sonda btz inicio FALLO: ' + ((eH && eH.message) || String(eH)));
+      partes.push('inicio FALLO');
     }
     try {
-      const pags = [];
-      let total = 0;
-      for (let p = 1; p <= 4; p++) {
-        const d = await btzListar(BTZ_RAIZ, p);
-        pags.push(d.length);
-        for (const x of d) { const n = x && x.is_dir ? String(x.name || '').trim() : ''; if (n) total++; }
-        if (d.length < 200) break;
-      }
-      log('sonda btz padrón: páginas ' + pags.join(',') + ' -> ' + total + ' series');
-      partes.push('series ' + total + ' (págs ' + pags.join(',') + ')');
-      const series = await btzSeries();
-      const conteo = BTZ_RANGOS.map((r) => r.id + '=' + series.filter((n) => btzEnRango(n, r.id)).length);
-      log('sonda btz letras: ' + conteo.join(' '));
-      partes.push('letras ' + conteo.join('/'));
+      const r = await btzTraer('/lista-animes/', 10000);
+      const items = r.ok && r.text ? btzItemsDeClase(r.text, null, 40) : [];
+      if (!slugMuestra && items.length) slugMuestra = btzSlugDeCamino(items[0].ref.slice(4));
+      log('sonda btz catálogo: ' + (r.status || 'sin estado') + ' · ' + items.length + ' tarjetas · next ' + (/\brel\s*=\s*["']next["']/i.test(r.text || '') ? 'SÍ' : 'no'));
+      partes.push('catálogo ' + (r.ok ? items.length : 'FALLO'));
+    } catch (eC) {
+      log('sonda btz catálogo FALLO: ' + ((eC && eC.message) || String(eC)));
+      partes.push('catálogo FALLO');
+    }
+    if (slugMuestra) {
       try {
-        const mapa = await btzMapaWeb();
-        log('sonda btz mapa: ' + mapa.length + ' fichas cosechadas de la web');
-        partes.push('mapa ' + mapa.length);
-      } catch (eMap) {
-        log('sonda btz mapa FALLO: ' + ((eMap && eMap.message) || String(eMap)));
-        partes.push('mapa FALLO');
+        const html = await btzFragmento(slugMuestra);
+        const filas = btzFilasDe(html);
+        const host = filas.length ? String(filas[0].url).replace(/^https?:\/\//, '').split('/')[0] : '—';
+        log('sonda btz episodios «' + slugMuestra + '»: ' + filas.length + ' archivo(s) · host ' + host + (filas.length ? ' · 1º: ' + filas[0].nombre.slice(0, 80) : ''));
+        partes.push('episodios ' + filas.length + ' (host ' + host + ')');
+      } catch (eE) {
+        log('sonda btz episodios FALLO: ' + ((eE && eE.message) || String(eE)));
+        partes.push('episodios FALLO');
       }
-      let bien = 0;
-      const muestras = series.slice(0, 3);
-      for (const m of muestras) {
-        /* v0.6.52: con slug, como lo hace la pantalla — el nombre
-         * crudo mandaba fichas «bd/3-gatsu no Lion.html» con espacios
-         * y todo daba 404 (log 20:46). */
-        const slugMuestra = btzSlugDe(m);
-        try {
-          const rimg = await btzPosterDe(slugMuestra);
-          const kb = rimg && rimg.bytes ? Math.round(rimg.bytes.length * 3 / 4 / 102.4) / 10 : 0;
-          log('sonda btz póster «' + m + '»: OK ' + kb + ' KB (cadena del pintor)');
-          bien++;
-        } catch (eP) {
-          log('sonda btz póster «' + m + '»: ' + ((eP && eP.message) || String(eP)));
-        }
+      try {
+        const rimg = await btzPosterDe(slugMuestra);
+        const kb = rimg && rimg.bytes ? Math.round(rimg.bytes.length * 3 / 4 / 102.4) / 10 : 0;
+        log('sonda btz póster «' + slugMuestra + '»: OK ' + kb + ' KB (patrón)');
+        partes.push('póster OK ' + kb + ' KB');
+      } catch (eP) {
+        log('sonda btz póster «' + slugMuestra + '»: ' + ((eP && eP.message) || String(eP)));
+        partes.push('póster FALLO');
       }
-      partes.push('pósters ' + bien + '/' + muestras.length);
-    } catch (eS) {
-      log('sonda btz padrón FALLO: ' + ((eS && eS.message) || String(eS)));
-      partes.push('padrón FALLO');
     }
     return { message: 'Sondeo de BeatZ: ' + partes.join(' · ') + '. Mándame el log del teléfono y con eso arreglo la fuente.' };
   }
